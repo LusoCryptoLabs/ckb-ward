@@ -44,6 +44,9 @@ The wallet side is unchanged: with CCC,
 - `verify` and `verify_json` return `Err` only when the node cannot be reached or the chain has no
   bundled consensus (pass one in `VerifyOptions::consensus`). Anything the prover controls is a
   `Verdict::Refused`, including a proof whose deps leave out the lock's code.
+- `VerifyOptions::at_block` verifies as the chain stood at that block: the time, the cells and the
+  epoch are read as they were then, so every verifier gets the same answer at any later time
+  (section 5 of the spec). A block past the tip is an `Err`.
 - The `claim_nonce` callback runs once, after every check that needs no chain read and before the
   first one. Put the compare-and-set there.
 - Chain reads go through the `Rpc` trait. `RpcClient` (feature `rpc`, on by default) is a blocking

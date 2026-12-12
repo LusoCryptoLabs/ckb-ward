@@ -9,7 +9,7 @@ use ckb_jsonrpc_types as rpc;
 use ckb_types::{bytes::Bytes, core::HeaderView, packed, prelude::*, H256};
 use serde_json::{json, Value};
 
-use crate::chain::{tip_epoch, Deadline, Rpc, RpcError, VERIFY_DEADLINE};
+use crate::chain::{tip_epoch, tip_number, Deadline, Rpc, RpcError, VERIFY_DEADLINE};
 use crate::message::{parse_message, parse_time, MessageFields};
 use crate::run::{consensus_for, run_lock, DepCell, LockRun, DEFAULT_MAX_CYCLES};
 use crate::template::{proof_version_of, template_like};
@@ -93,11 +93,24 @@ pub struct VerifyOptions {
     /// The consensus to run the lock under. None: mainnet's or testnet's from the bundled spec,
     /// chosen by `expect.chain`; another chain then fails with [`VerifyError::NoConsensus`].
     pub consensus: Option<Arc<Consensus>>,
+    /// Verify as the chain stood at this block (SPEC section 5, verifying at a block): the time is
+    /// the block's timestamp (`expect.now` is not used), the VM runs at the block's epoch, and each
+    /// cell dep and header dep is read as it was at the block, so the answer is the same on any node
+    /// and at any later time. Keep `max_cycles` at [`DEFAULT_MAX_CYCLES`] for that. None: the chain
+    /// as it is now. A block past the tip is an error.
+    pub at_block: Option<u64>,
 }
 
 impl Default for VerifyOptions {
     fn default() -> Self {
-        Self { probes: true, max_witness_bytes: MAX_WITNESS_BYTES, max_cycles: DEFAULT_MAX_CYCLES, deadline: VERIFY_DEADLINE, consensus: None }
+        Self {
+            probes: true,
+            max_witness_bytes: MAX_WITNESS_BYTES,
+            max_cycles: DEFAULT_MAX_CYCLES,
+            deadline: VERIFY_DEADLINE,
+            consensus: None,
+            at_block: None,
+        }
     }
 }
 
@@ -169,7 +182,7 @@ fn refuse(reason: impl Into<String>) -> Result<Verdict, VerifyError> {
     Ok(Verdict::Refused(Refused { reason: reason.into(), run: None }))
 }
 
-fn key(op: &packed::OutPoint) -> String {
+pub(crate) fn key(op: &packed::OutPoint) -> String {
     let index: u32 = op.index().unpack();
     format!("{}:{index}", hex(op.tx_hash().as_slice()))
 }
@@ -215,6 +228,23 @@ fn live_cell(rpc: &impl Rpc, op: &packed::OutPoint) -> Result<DepCell, DepError>
 /// their data and refused above `max_members` before any member is read; a member already read is
 /// not read again.
 pub fn resolve_cell_deps(rpc: &impl Rpc, cell_deps: &[packed::CellDep], max_members: usize) -> Result<Vec<DepCell>, DepError> {
+    resolve_with(cell_deps, max_members, |op| live_cell(rpc, op))
+}
+
+/// Most pages of 100 indexer entries read to find what spent a cell dep, when verifying at a block.
+pub const SPENT_MAX_PAGES: usize = 20;
+
+/// [`resolve_cell_deps`] as the chain stood at `block`: each cell committed at or before it and not
+/// spent at or before it, with its data from the transaction that made it.
+pub fn resolve_cell_deps_at(rpc: &impl Rpc, cell_deps: &[packed::CellDep], max_members: usize, block: u64) -> Result<Vec<DepCell>, DepError> {
+    resolve_with(cell_deps, max_members, |op| crate::snapshot::cell_at(rpc, op, block, SPENT_MAX_PAGES))
+}
+
+fn resolve_with(
+    cell_deps: &[packed::CellDep],
+    max_members: usize,
+    read: impl Fn(&packed::OutPoint) -> Result<DepCell, DepError>,
+) -> Result<Vec<DepCell>, DepError> {
     if let Some(twice) = duplicate_cell_dep(cell_deps) {
         return Err(DepError::Refused(format!("cell dep {} is listed twice", key(&twice))));
     }
@@ -222,7 +252,7 @@ pub fn resolve_cell_deps(rpc: &impl Rpc, cell_deps: &[packed::CellDep], max_memb
     let mut groups: Vec<(packed::OutPoint, Bytes, usize)> = Vec::new();
     let mut members = 0usize;
     for dep in cell_deps {
-        let cell = live_cell(rpc, &dep.out_point())?;
+        let cell = read(&dep.out_point())?;
         let is_group = u8::from(dep.dep_type()) == 1;
         if is_group {
             let data = cell.data.clone();
@@ -245,7 +275,7 @@ pub fn resolve_cell_deps(rpc: &impl Rpc, cell_deps: &[packed::CellDep], max_memb
             if !seen.insert(key(&member)) {
                 continue;
             }
-            out.push(live_cell(rpc, &member)?);
+            out.push(read(&member)?);
         }
     }
     Ok(out)
@@ -253,6 +283,15 @@ pub fn resolve_cell_deps(rpc: &impl Rpc, cell_deps: &[packed::CellDep], max_memb
 
 /// Every header dep read live from the chain, by block hash, in the order listed, each read once.
 pub fn resolve_headers(rpc: &impl Rpc, header_deps: &[packed::Byte32]) -> Result<Vec<HeaderView>, DepError> {
+    resolve_headers_with(rpc, header_deps, None)
+}
+
+/// [`resolve_headers`] as the chain stood at `block`: each header on the main chain at or before it.
+pub fn resolve_headers_at(rpc: &impl Rpc, header_deps: &[packed::Byte32], block: u64) -> Result<Vec<HeaderView>, DepError> {
+    resolve_headers_with(rpc, header_deps, Some(block))
+}
+
+fn resolve_headers_with(rpc: &impl Rpc, header_deps: &[packed::Byte32], at: Option<u64>) -> Result<Vec<HeaderView>, DepError> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for dep in header_deps {
@@ -265,7 +304,17 @@ pub fn resolve_headers(rpc: &impl Rpc, header_deps: &[packed::Byte32]) -> Result
             return Err(DepError::Refused(format!("header dep {hash} is not live (unknown)")));
         }
         let view: rpc::HeaderView = serde_json::from_value(h).map_err(|e| RpcError(format!("get_header: {e}")))?;
-        out.push(view.into());
+        let view: HeaderView = view.into();
+        if let Some(block) = at {
+            let n = view.number();
+            if n > block {
+                return Err(DepError::Refused(format!("header dep {hash} was not on the chain at block {block} (block {n})")));
+            }
+            if rpc.call("get_block_hash", json!([hex_num(n)]))?.as_str() != Some(hash.as_str()) {
+                return Err(DepError::Refused(format!("header dep {hash} is not on the main chain")));
+            }
+        }
+        out.push(view);
     }
     Ok(out)
 }
@@ -277,7 +326,9 @@ fn now_ms(t: SystemTime) -> i128 {
     }
 }
 
-fn check_expect(f: &MessageFields, e: &Expect, message: &str) -> Option<&'static str> {
+/// The message checks of section 5, step 5. `time`: also check the age against `expect.now`; false
+/// when verifying at a block, which checks it against the block's time later ([`check_time`]).
+fn check_expect(f: &MessageFields, e: &Expect, message: &str, time: bool) -> Option<&'static str> {
     if message != e.message {
         return Some("message is not the one issued");
     }
@@ -293,11 +344,18 @@ fn check_expect(f: &MessageFields, e: &Expect, message: &str) -> Option<&'static
     if f.chain != hex(e.chain.as_bytes()) {
         return Some("message names another chain");
     }
+    if !time {
+        return None;
+    }
+    check_time(f, e, e.now.unwrap_or_else(SystemTime::now))
+}
+
+fn check_time(f: &MessageFields, e: &Expect, now: SystemTime) -> Option<&'static str> {
     let Some(issued) = parse_time(&f.issued_at) else {
         return Some("bad issued at");
     };
     let issued = issued as i128;
-    let age_ms = now_ms(e.now.unwrap_or_else(SystemTime::now)) - issued;
+    let age_ms = now_ms(now) - issued;
     if age_ms * 1_000_000 > e.max_age.as_nanos() as i128 {
         return Some("message expired");
     }
@@ -367,7 +425,7 @@ pub fn verify(
     if omnilock_admin(lock) {
         return refuse("omnilock in administrator mode: an administrator can sign for it");
     }
-    if let Some(r) = check_expect(&fields, expect, &proof.message) {
+    if let Some(r) = check_expect(&fields, expect, &proof.message, opts.at_block.is_none()) {
         return refuse(r);
     }
     if tx.witnesses().len() != 1 {
@@ -416,13 +474,38 @@ pub fn verify(
     if genesis.as_str() != Some(fields.chain.as_str()) {
         return refuse("the node is on another chain");
     }
-    let resolved = resolve_cell_deps(rpc, &cell_deps, MAX_DEP_GROUP_MEMBERS).and_then(|d| Ok((d, resolve_headers(rpc, &header_deps)?)));
+    // Verifying at a block: the time and the epoch are the block's, and the deps are read as they were at it.
+    let at = match opts.at_block {
+        None => None,
+        Some(block) => {
+            let tip = tip_number(rpc)?;
+            if block > tip {
+                return Err(RpcError(format!("block {block} is past the tip {tip}")).into());
+            }
+            let h = rpc.call("get_header_by_number", json!([hex_num(block)]))?;
+            let view: rpc::HeaderView = serde_json::from_value(h).map_err(|e| RpcError(format!("get_header_by_number: {e}")))?;
+            let header: HeaderView = view.into();
+            if let Some(r) = check_time(&fields, expect, UNIX_EPOCH + Duration::from_millis(header.timestamp())) {
+                return refuse(r);
+            }
+            Some((block, header))
+        }
+    };
+    let resolved = match &at {
+        None => resolve_cell_deps(rpc, &cell_deps, MAX_DEP_GROUP_MEMBERS).and_then(|d| Ok((d, resolve_headers(rpc, &header_deps)?))),
+        Some((block, _)) => {
+            resolve_cell_deps_at(rpc, &cell_deps, MAX_DEP_GROUP_MEMBERS, *block).and_then(|d| Ok((d, resolve_headers_at(rpc, &header_deps, *block)?)))
+        }
+    };
     let (deps, headers) = match resolved {
         Ok(r) => r,
         Err(DepError::Refused(reason)) => return refuse(reason),
         Err(DepError::Rpc(e)) => return Err(e.into()),
     };
-    let epoch = tip_epoch(rpc)?;
+    let epoch = match &at {
+        None => tip_epoch(rpc)?,
+        Some((_, header)) => header.epoch().number(),
+    };
     let run = |t: &packed::Transaction| run_lock(t, lock, &deps, &headers, consensus.clone(), epoch, opts.max_cycles).map_err(VerifyError::Runner);
 
     let first = run(tx)?;

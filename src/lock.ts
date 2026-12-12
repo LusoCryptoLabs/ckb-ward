@@ -26,8 +26,12 @@ export interface LockRun {
   output: string;
 }
 
-/** Runs the lock script group of input 0 of a mock transaction. */
-export type RunLock = (mock: MockTransaction) => Promise<LockRun>;
+/**
+ * Runs the lock script group of input 0 of a mock transaction. `at`, when verifying at a block: the
+ * JSON RPC header of that block, whose epoch the VM runs at instead of the tip's. A runner that cannot
+ * run at a given epoch throws.
+ */
+export type RunLock = (mock: MockTransaction, at?: { header: { epoch: string } }) => Promise<LockRun>;
 
 /** Cycle limit for one run. 70,000,000 is ten times the largest lock measured here. */
 export const DEFAULT_MAX_CYCLES = 70_000_000;

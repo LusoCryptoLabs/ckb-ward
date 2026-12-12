@@ -2,8 +2,10 @@
 use ckb_types::{packed, prelude::*};
 use serde_json::{json, Value};
 
-use crate::chain::{num, tip_number, Rpc, RpcError};
-use crate::util::{hex, hex_num};
+use crate::chain::{indexer_reaches, num, tip_number, Rpc, RpcError};
+use crate::run::DepCell;
+use crate::util::{hex, hex_num, unhex};
+use crate::verify::{key, DepError};
 
 /// One cell dep at the snapshot block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,4 +108,37 @@ fn spent_by(rpc: &impl Rpc, tx_hash: &str, index: u64, output: &Value, from: u64
         cursor = Some(r["last_cursor"].clone());
     }
     Err(RpcError(format!("could not find what spent {tx_hash}:{index} within {max_pages} pages")))
+}
+
+/// One cell dep as it was at block `at`, for verifying at a block: committed at or before it, not
+/// spent at or before it, with its output and data from the transaction that made it.
+pub(crate) fn cell_at(rpc: &impl Rpc, op: &packed::OutPoint, at: u64, max_pages: usize) -> Result<DepCell, DepError> {
+    let index = index_of(op) as usize;
+    let tx_hash = hex(op.tx_hash().as_slice());
+    let not_live = |why: String| DepError::Refused(format!("cell dep {} was not live at block {at} ({why})", key(op)));
+    let tx = rpc.call("get_transaction", json!([tx_hash]))?;
+    let status = tx["tx_status"]["status"].as_str().unwrap_or("unknown");
+    if status != "committed" {
+        return Err(not_live(format!("its transaction is {status}")));
+    }
+    let created_at = num(&tx["tx_status"]["block_number"], "get_transaction block_number")?;
+    let output = &tx["transaction"]["outputs"][index];
+    if output.is_null() {
+        return Err(not_live("its transaction has no such output".into()));
+    }
+    if created_at > at {
+        return Err(not_live(format!("created in block {created_at}")));
+    }
+    let now = rpc.call("get_live_cell", json!([{ "tx_hash": tx_hash, "index": hex_num(index as u64) }, false]))?;
+    if now["status"].as_str() != Some("live") {
+        indexer_reaches(rpc, at)?;
+        if let Some(spent_at) = spent_by(rpc, &tx_hash, index as u64, output, created_at, at, max_pages)? {
+            return Err(not_live(format!("spent in block {spent_at}")));
+        }
+    }
+    let data = tx["transaction"]["outputs_data"][index].as_str().ok_or_else(|| RpcError("get_transaction: no output data".into()))?;
+    let data = unhex(data).map_err(|e| RpcError(format!("get_transaction output data: {e}")))?;
+    let output: ckb_jsonrpc_types::CellOutput =
+        serde_json::from_value(output.clone()).map_err(|e| RpcError(format!("get_transaction output: {e}")))?;
+    Ok(DepCell { out_point: op.clone(), output: output.into(), data: ckb_types::bytes::Bytes::from(data) })
 }

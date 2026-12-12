@@ -1,6 +1,7 @@
 import { ccc } from "@ckb-ccc/core";
 import { JsonRpcTransformers } from "@ckb-ccc/core/advanced";
-import { RPC_TIMEOUT_MS, indexerReaches, jsonRpc } from "./verify.ts";
+import type { MockCell } from "./lock.ts";
+import { NotLiveError, RPC_TIMEOUT_MS, indexerReaches, jsonRpc } from "./verify.ts";
 
 /** Where one cell stood at the snapshot block. */
 export interface DepAtSnapshot {
@@ -108,4 +109,27 @@ async function spentBy(
     cursor = r.last_cursor;
   }
   throw new Error(`could not find what spent ${outPoint.txHash}:${Number(outPoint.index)} within ${maxPages} pages`);
+}
+
+/**
+ * One cell dep as it was at block `at`, for verifying at a block: committed at or before it, not
+ * spent at or before it, with its output and data from the transaction that made it. Throws
+ * NotLiveError when it was not live at the block.
+ */
+export async function cellAt(rpc: ReturnType<typeof jsonRpc>, outPoint: ccc.OutPoint, at: bigint, maxPages = 20): Promise<MockCell> {
+  const index = Number(outPoint.index);
+  const notLive = (why: string) => new NotLiveError(`cell dep ${outPoint.txHash}:${index} was not live at block ${at} (${why})`);
+  const tx = await rpc("get_transaction", [outPoint.txHash]);
+  if (tx?.tx_status?.status !== "committed") throw notLive(`its transaction is ${tx?.tx_status?.status ?? "unknown"}`);
+  const createdAt = BigInt(tx.tx_status.block_number);
+  const output = tx.transaction.outputs[index];
+  if (!output) throw notLive("its transaction has no such output");
+  if (createdAt > at) throw notLive(`created in block ${createdAt}`);
+  const now = await rpc("get_live_cell", [JsonRpcTransformers.outPointFrom(outPoint), false]);
+  if (now?.status !== "live") {
+    await indexerReaches(rpc, at);
+    const spentAt = await spentBy(rpc, outPoint, output, createdAt, at, maxPages);
+    if (spentAt !== undefined) throw notLive(`spent in block ${spentAt}`);
+  }
+  return { output, data: tx.transaction.outputs_data[index], header: null };
 }

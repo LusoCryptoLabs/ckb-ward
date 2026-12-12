@@ -201,22 +201,29 @@ pub fn save_fixture() {
 
 /// The chain of one network, from the place `mode()` says.
 pub struct Chain {
-    network: String,
+    /// The prefix of the recorded answers: the network, or a label of its own (see chain_recorded_as).
+    label: String,
     live: Option<RpcClient>,
 }
 
 pub fn chain(network: &str) -> Chain {
+    chain_recorded_as(network, network)
+}
+
+/// The chain of one network, with its answers recorded under `label`, apart from the other tests:
+/// for tests that need the chain as it is now, not as an older recording saw it (the tip, a cell spent since).
+pub fn chain_recorded_as(network: &str, label: &str) -> Chain {
     let url = if network == "mainnet" { MAINNET_RPC } else { TESTNET_RPC };
     let live = match mode() {
         Mode::Replay => None,
         _ => Some(RpcClient::with_timeout(url, Duration::from_secs(30))),
     };
-    Chain { network: network.into(), live }
+    Chain { label: label.into(), live }
 }
 
 impl Rpc for Chain {
     fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
-        let key = format!("{} {method} {params}", self.network);
+        let key = format!("{} {method} {params}", self.label);
         match (&self.live, mode()) {
             (None, _) => fixture().lock().unwrap().get(&key).cloned().ok_or_else(|| RpcError(format!("not recorded: {key}"))),
             (Some(rpc), Mode::Record) => {
