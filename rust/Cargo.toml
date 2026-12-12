@@ -25,7 +25,6 @@ ckb-jsonrpc-types = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", features = ["json"], optional = true }
-getrandom = "0.2"
 
 [features]
 default = ["rpc"]
@@ -34,6 +33,7 @@ rpc = ["dep:ureq"]
 
 [dev-dependencies]
 flate2 = "1"
+getrandom = "0.2"
 tiny_http = "0.12"
 
 [profile.release]

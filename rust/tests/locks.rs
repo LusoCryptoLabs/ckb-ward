@@ -176,3 +176,38 @@ fn the_probes_refuse_in_form_two_as_in_form_one() {
     // The form is what the proof's own bytes say: the same case in form 1 reads the same.
     assert_eq!(ckb_ward::proof_version_of(&pass.proof.lock, &pass.proof.message, &pass.proof.tx), Some(ckb_ward::ProofVersion::V2));
 }
+
+#[test]
+fn the_probe_nonce_comes_from_the_message() {
+    // The same value as tests/probes.test.ts, and as blake2b-256 (ckb-default-hash) computed apart.
+    assert_eq!(ckb_ward::probe_nonce("Sign in to dao.example\nNonce: n-1"), "probe-c60534a1100b8c41909000f5f615be6d");
+}
+
+/// The first `since` from 0 whose proof the lock opens, and whose probe gives `refused`.
+fn low_bits_case(refused: bool) -> Case {
+    for since in 0u64..4096 {
+        let c = case(elf("lowBits"), "phroi", &[1], ProofOptions { since, ..Default::default() });
+        if run(&c, false).is_accepted() && run(&c, true).is_accepted() != refused {
+            return c;
+        }
+    }
+    panic!("no since found");
+}
+
+#[test]
+fn every_verifier_gives_the_same_answer_on_one_proof() {
+    // ckb-ward#77: with a random probe nonce, the probe of this lock opened about 1 in 32 runs, so
+    // the same proof was accepted by some verifiers and refused by others.
+    let refused = low_bits_case(true);
+    for _ in 0..64 {
+        assert_eq!(run(&refused, true).reason(), Some("no exclusive control: the same witness opens another message"));
+    }
+    let accepted = low_bits_case(false);
+    for _ in 0..64 {
+        assert!(run(&accepted, true).is_accepted());
+    }
+    // Control: the lock is not open to anyone. An empty witness is refused by the lock itself.
+    let since = accepted.proof.tx.raw().inputs().get(0).unwrap().since().unpack();
+    let empty = case(elf("lowBits"), "phroi", b"", ProofOptions { since, ..Default::default() });
+    assert_eq!(run(&empty, false).reason(), Some("lock exited 1"));
+}
