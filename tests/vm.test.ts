@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
 import { message, mockTransaction, parseWardVmRun, proofInput, proofTemplate, resolveCellDeps, verify, type RunLock } from "../src/index.ts";
 import { alwaysSuccess, debuggerSyscall, password } from "./elf.ts";
-import { NO_BOTH, NO_NETWORK, debuggerRunLock, expectFor, flipWitnessByte, rpcFor, vectors, wardVmFor, wardVmRunLock } from "./helpers.ts";
+import { NO_BOTH, NO_NETWORK, debuggerRunLock, expectFor, flipWitnessByte, headerAt, rpcFor, vectors, wardVmFor, wardVmRunLock } from "./helpers.ts";
 import { TESTNET_GENESIS, startStub, type Stub } from "./stub.ts";
 
 const NO_WARD_VM = wardVmRunLock ? false : "set WARD_VM or WARD_VM_WSL to run ward-vm";
@@ -87,8 +87,10 @@ test("a syscall only ckb-debugger has: the debugger exits 0, ward-vm stops as a 
 for (const v of vectors) {
   test(`${v.name}: ckb-debugger and ward-vm agree, accepted and with one bit flipped`, { skip: NO_NETWORK || NO_BOTH }, async (t) => {
     const lock = ccc.Script.from(v.lock);
-    const vm = wardVmFor(v)!;
-    const deps = await resolveCellDeps(rpcFor(v), ccc.Transaction.from(v.tx).cellDeps);
+    // The deps and the epoch of the block the proof was signed at, as the replays read them.
+    const at = { header: await headerAt(v) };
+    const vm: RunLock = (mock) => wardVmFor(v)!(mock, at);
+    const deps = await resolveCellDeps(rpcFor(v), ccc.Transaction.from(v.tx).cellDeps, { atBlock: v.block });
     for (const [label, tx] of [
       ["accepted", ccc.Transaction.from(v.tx)],
       ["bit flipped", flipWitnessByte(v.tx, v.signatureByte)],
@@ -99,6 +101,6 @@ for (const v of vectors) {
       assert.equal(run.code, dbg.code);
       assert.equal(run.cycles, dbg.cycles);
     }
-    assert.equal((await verify({ lock: v.lock, message: v.message, tx: v.tx }, { rpcUrl: rpcFor(v), runLock: vm, expect: expectFor(v.message) })).ok, true);
+    assert.equal((await verify({ lock: v.lock, message: v.message, tx: v.tx }, { rpcUrl: rpcFor(v), runLock: wardVmFor(v)!, expect: expectFor(v.message), atBlock: v.block })).ok, true);
   });
 }
