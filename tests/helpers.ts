@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { ccc } from "@ckb-ccc/core";
 import { JsonRpcTransformers } from "@ckb-ccc/core/advanced";
-import { ckbDebugger, parseMessage, tipEpoch, wardVm, type Expect, type RunLock } from "../src/index.ts";
+import { ckbDebugger, jsonRpc, parseMessage, tipEpoch, wardVm, type Expect, type RunLock } from "../src/index.ts";
 
 export interface Control {
   about: string;
@@ -18,6 +18,11 @@ export interface Vector {
   network?: "testnet" | "mainnet";
   /** Version of the signed bytes, the digit in PROOF_TAG. */
   version: 1;
+  /**
+   * The first block at or after "Issued at" plus 60 seconds, the time the replays check against.
+   * The replays verify at it (VerifyOptions.atBlock), so a dep spent since does not stop them.
+   */
+  block: number;
   about: string;
   lock: ccc.ScriptLike;
   message: string;
@@ -89,6 +94,15 @@ export const runLockFor = (v: { network?: string }): RunLock | undefined => debu
 export const wardVmFor = (v: { network?: string }): RunLock | undefined => (v.network === "mainnet" ? wardVmMainnetRunLock : wardVmRunLock);
 export const NO_DEBUGGER = runLock ? false : "set CKB_DEBUGGER, CKB_DEBUGGER_WSL, WARD_VM or WARD_VM_WSL to run locks";
 export const NO_VM = NO_NETWORK || NO_DEBUGGER;
+/** Replaying a saved proof at its block needs the network and ward-vm (ckb-debugger cannot run at an epoch). */
+export const NO_AT_BLOCK = NO_NETWORK || (wardVmRunLock ? false : "set WARD_VM or WARD_VM_WSL: replaying at a block needs ward-vm");
+const headers = new Map<string, Promise<{ epoch: string; timestamp: string }>>();
+/** The header of a saved proof's block, for running its lock at that block's epoch. */
+export function headerAt(v: { network?: string; block: number }): Promise<{ epoch: string; timestamp: string }> {
+  const key = `${v.network ?? "testnet"}:${v.block}`;
+  if (!headers.has(key)) headers.set(key, jsonRpc(rpcFor(v))("get_header_by_number", [ccc.numToHex(v.block)]));
+  return headers.get(key)!;
+}
 export const NO_BOTH = debuggerRunLock && wardVmRunLock ? false : "set both a ckb-debugger and a ward-vm runner to compare them";
 
 /** The same message with one more character in the nonce. */

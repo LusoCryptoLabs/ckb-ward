@@ -2,6 +2,7 @@
  "name": "Cellula smart account (guarded)",
  "about": "Cellula smart-account lock v6 on testnet, guarded form (32 byte args, authenticators in a live Config Cell given as a cell dep). A test wallet made through the wallet's own screens with a software passkey; that P-256 key is authenticator 0. Version 1 of the proof (output under the claimed lock). 2026-11-18.",
  "version": 1,
+ "block": 23107600,
  "lock": {
   "codeHash": "0x8f73d5d875b70c248c281052c9f67e2d7a2dbbee47a1ae71e68f44fed47b436e",
   "hashType": "type",

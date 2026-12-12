@@ -2,6 +2,7 @@
  "name": "Omnilock, Bitcoin mode (UniSat, OKX)",
  "about": "Omnilock with a Bitcoin identity, the lock CCC gives a Bitcoin wallet such as UniSat or OKX. Random key made for the test; CCC's SignerBtc prepares and places the signature, and the wallet's signMessage (ECDSA, Bitcoin message prefix, compressed key) is done in software with the same algorithm. Version 1 of the proof (output under the claimed lock). Testnet, 2026-11-18.",
  "version": 1,
+ "block": 23107600,
  "lock": {
   "codeHash": "0xf329effd1c475a2978453c8600e1eaf0bc2087ee093c3ee64cc96ec6847752cb",
   "hashType": "type",

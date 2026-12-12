@@ -2,6 +2,7 @@
  "name": "Cellula smart account (starter)",
  "about": "Cellula smart-account lock v6 on testnet, starter form (args 0x01 0xfe blake160(key)). Random software P-256 key made for the test, signing in the wallet's WebAuthn shape. Version 1 of the proof (output under the claimed lock). 2026-11-18.",
  "version": 1,
+ "block": 23107600,
  "lock": {
   "codeHash": "0x8f73d5d875b70c248c281052c9f67e2d7a2dbbee47a1ae71e68f44fed47b436e",
   "hashType": "type",

@@ -3,6 +3,7 @@
  "about": "PW-lock with an Ethereum address, the lock Portal Wallet gave MetaMask users. Random key made for the test (no funds, never used again); CCC's SignerEvm prepares and places the signature (keccak256 sighash), and the wallet's personal_sign is done by ethers' Wallet.signMessage, the same algorithm. Form 2 of the proof (the input names a synthetic previous transaction). Mainnet, 2026-11-22.",
  "network": "mainnet",
  "version": 2,
+ "block": 21083166,
  "lock": {
   "codeHash": "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc",
   "hashType": "type",

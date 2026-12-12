@@ -2,6 +2,7 @@
  "name": "anyone-can-pay",
  "about": "anyone-can-pay lock with the owner's key hash as args, no minimums. Random key made for the test, signed with an unmodified CCC SignerCkbPrivateKey (prepareTransaction, signOnlyTransaction), which signs anyone-can-pay inputs of its key. Form 2 of the proof (the input names a synthetic previous transaction). Testnet, 2026-11-22.",
  "version": 2,
+ "block": 23150707,
  "lock": {
   "codeHash": "0x3419a1c09eb2567f6552ee7a8ecffd64155cffe0f1796e6e61ec088d740c1356",
   "hashType": "type",

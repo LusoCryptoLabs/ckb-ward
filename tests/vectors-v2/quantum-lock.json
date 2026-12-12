@@ -2,6 +2,7 @@
  "name": "Quantum-resistant lock (Quantum Purse)",
  "about": "The quantum-resistant lock (nervosnetwork/quantum-resistant-lock-script), the deployment Quantum Purse uses, with one SLH-DSA-SHA2-128s key. Random key made for the test (no funds, never used again). The lock's message covers the input cells, so the signature is made over the template's input as the verifier resolves it (capacity u64::MAX, no type, no data), with the Cellula SDK's pqTxMessageAll and @noble/post-quantum. Form 2 of the proof (the input names a synthetic previous transaction). Testnet, 2026-11-22.",
  "version": 2,
+ "block": 23150707,
  "lock": {
   "codeHash": "0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf",
   "hashType": "data1",

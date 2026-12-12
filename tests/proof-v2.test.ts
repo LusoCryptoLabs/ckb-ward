@@ -9,7 +9,7 @@ import { ccc } from "@ckb-ccc/core";
 import { PROOF_INDEX, PROOF_INPUT_CAPACITY, PROOF_TAG_V2, mockTransaction, proofInput, proofPrevious, proofTemplate, proofVersionOf, readProof, resolveCellDeps, verify } from "../src/index.ts";
 import { message, type RunLock } from "../src/index.ts";
 import { password } from "./elf.ts";
-import { NO_DEBUGGER, NO_NETWORK, NO_VM, expectFor, flipWitnessByte, otherMessage, poolAccept, rpcFor, runLock, runLockFor, vectors } from "./helpers.ts";
+import { NO_AT_BLOCK, NO_DEBUGGER, NO_NETWORK, expectFor, flipWitnessByte, headerAt, otherMessage, poolAccept, rpcFor, runLock, vectors, wardVmFor } from "./helpers.ts";
 import { TESTNET_GENESIS, startStub } from "./stub.ts";
 
 interface V2 {
@@ -19,6 +19,8 @@ interface V2 {
   lock: ccc.ScriptLike;
   message: string;
   tx: ccc.TransactionLike;
+  /** The block the replays verify at: see Vector.block in helpers.ts. */
+  block: number;
   signatureByte: number;
   otherMessageExit: number;
   signatureFlipExit: number;
@@ -155,29 +157,21 @@ test("a wallet is not fooled by a form 2 transaction for another lock", () => {
 
 // ---- with the VM and the chain, like tests/vectors.test.ts
 
-const options = (v: V2, message: string) => ({ rpcUrl: rpcFor(v), runLock: runLockFor(v)!, expect: expectFor(message) });
-const STALE = /cell dep 0x[0-9a-f]{64}:\d+ is not live/;
-const stale = new Map<string, Promise<string | null>>();
-const staleReason = (v: V2) => {
-  if (!stale.has(v.file)) stale.set(v.file, resolveCellDeps(rpcFor(v), ccc.Transaction.from(v.tx).cellDeps).then(() => null, (e) => (e instanceof Error && STALE.test(e.message) ? e.message : null)));
-  return stale.get(v.file)!;
-};
-const direct = async (v: V2, tx: ccc.Transaction) => runLockFor(v)!(mockTransaction(tx, proofInput(ccc.Script.from(v.lock)), await resolveCellDeps(rpcFor(v), tx.cellDeps)));
+// Each replay verifies at the block the proof was signed at, as tests/vectors.test.ts does.
+const options = (v: V2, message: string) => ({ rpcUrl: rpcFor(v), runLock: wardVmFor(v)!, expect: expectFor(message), atBlock: v.block });
+const direct = async (v: V2, tx: ccc.Transaction) =>
+  wardVmFor(v)!(mockTransaction(tx, proofInput(ccc.Script.from(v.lock)), await resolveCellDeps(rpcFor(v), tx.cellDeps, { atBlock: v.block })), { header: await headerAt(v) });
 
 for (const v of v2) {
   const proof = { lock: v.lock, message: v.message, tx: v.tx };
 
-  test(`${v.name}: form 2 accepted, with the probes`, { skip: NO_VM }, async (t) => {
-    const s = await staleReason(v);
-    if (s) return t.skip(s);
+  test(`${v.name}: form 2 accepted, with the probes`, { skip: NO_AT_BLOCK }, async (t) => {
     const r = await verify(proof, options(v, v.message));
     t.diagnostic(r.ok ? `ACCEPTED, cycles ${r.cycles}` : `REFUSED, ${r.reason}`);
     assert.equal(r.ok, true);
   });
 
-  test(`${v.name}: control, another message, one bit flipped, an empty witness`, { skip: NO_VM }, async (t) => {
-    const s = await staleReason(v);
-    if (s) return t.skip(s);
+  test(`${v.name}: control, another message, one bit flipped, an empty witness`, { skip: NO_AT_BLOCK }, async (t) => {
     const other = await verify({ ...proof, message: otherMessage(v.message) }, options(v, otherMessage(v.message)));
     assert.equal(!other.ok && other.reason, "not the proof template for this lock and message");
     // The lock refuses the same witness on the other message's form 2 template.
@@ -192,9 +186,7 @@ for (const v of v2) {
     assert.notEqual((await direct(v, empty)).code, 0);
   });
 
-  test(`${v.name}: a signature of one form does not open the other form`, { skip: NO_VM }, async (t) => {
-    const s = await staleReason(v);
-    if (s) return t.skip(s);
+  test(`${v.name}: a signature of one form does not open the other form`, { skip: NO_AT_BLOCK }, async (t) => {
     // The same lock, message and witness on the form 1 template: the transaction hash differs, so the lock refuses it.
     const tx2 = ccc.Transaction.from(v.tx);
     const asOne = proofTemplate(v.lock, v.message);
@@ -215,9 +207,7 @@ for (const v of v2) {
   });
 
   for (const [name, c] of Object.entries(v.controls ?? {})) {
-    test(`${v.name}: control, ${name}`, { skip: NO_VM }, async (t) => {
-      const s = await staleReason(v);
-      if (s) return t.skip(s);
+    test(`${v.name}: control, ${name}`, { skip: NO_AT_BLOCK }, async (t) => {
       const r = await verify({ ...proof, tx: c.tx }, options(v, v.message));
       t.diagnostic(r.ok ? "ACCEPTED" : r.reason);
       assert.equal(!r.ok && r.reason, `lock exited ${c.exit}`);

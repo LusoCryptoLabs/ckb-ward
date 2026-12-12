@@ -237,6 +237,8 @@ Node RPCs cannot do this check: `test_tx_pool_accept` and `estimate_cycles` both
 
 All on testnet unless the row says MAINNET, under the v1 rules (input at u64::MAX, both probes on): V5 to V8 and the Omnilock administrator rows on 2026-11-05, V12 to V17 on 2026-11-06, the rest on 2026-11-04. V1 to V9 and V12 to V17 were signed again on 2026-11-18 in the current form of the proof (section 4), V10 and V11 on 2026-11-19, and their rows give those runs. "Vector" means the signed proof is in `tests/vectors/` and replayed by the test suite; "test" means a test in this repository builds and signs the proof each run; "no" means a script outside this repository ran it once with random keys. Every accepted proof below also passed both probes.
 
+Each vector file also carries `block`: the first block at or after its "Issued at" plus 60 seconds, the time the replays check against. Since 2026-12-12 the replays verify at that block (section 5, verifying at a block), so a cell dep spent since does not stop them. Four had stopped: V3 and V4, whose smart account code cell a lock upgrade spent in testnet block 23,213,433, and V2 and V10, whose cell deps `0x4a596d31â€¦:0` and `:1` are no longer live. Every vector was replayed at its block on 2026-12-12 in both verifiers, accepted, with the controls refused.
+
 | Lock | Signer | Result | Cycles | Controls, refused | In repo |
 | --- | --- | --- | --- | --- | --- |
 | secp256k1_blake160 | CCC private key signer | accepted | 1,631,945 | wrong key, exit -31 | V1 |

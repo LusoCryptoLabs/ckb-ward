@@ -27,6 +27,8 @@ pub struct Vector {
     pub file: String,
     pub name: String,
     pub network: String,
+    /// The block the replays verify at: the first at or after "Issued at" plus 60 seconds.
+    pub block: u64,
     pub raw: Value,
     pub lock: packed::Script,
     pub message: String,
@@ -57,6 +59,7 @@ pub fn vectors_in(folder: &str) -> Vec<Vector> {
                 file: p.file_name().unwrap().to_string_lossy().into(),
                 name: raw["name"].as_str().unwrap().into(),
                 network: raw["network"].as_str().unwrap_or("testnet").into(),
+                block: raw["block"].as_u64().expect("block"),
                 lock: json::script_from_json(&raw["lock"]).unwrap(),
                 message: raw["message"].as_str().unwrap().into(),
                 tx: json::transaction_from_json(&raw["tx"]).unwrap(),
@@ -67,6 +70,27 @@ pub fn vectors_in(folder: &str) -> Vec<Vector> {
             }
         })
         .collect()
+}
+
+/// The chain of a vector, its answers recorded apart from the tests that read the chain as it is now.
+pub fn chain_for(v: &Vector) -> Chain {
+    chain_recorded_as(&v.network, &format!("{}-at-block", v.network))
+}
+
+/// Verify options for replaying a vector: at the block it was signed at, so a dep spent since does
+/// not stop the replay.
+pub fn at_block(v: &Vector) -> ckb_ward::VerifyOptions {
+    ckb_ward::VerifyOptions { at_block: Some(v.block), ..Default::default() }
+}
+
+/// The deps of a vector's transaction as they were at its block, and that block's epoch.
+pub fn deps_at(v: &Vector, deps: &[ckb_types::packed::CellDep]) -> (Vec<ckb_ward::run::DepCell>, u64) {
+    let rpc = chain_for(v);
+    let cells = ckb_ward::verify::resolve_cell_deps_at(&rpc, deps, ckb_ward::MAX_DEP_GROUP_MEMBERS, v.block)
+        .unwrap_or_else(|e| panic!("{}: deps: {e:?}", v.name));
+    let h = rpc.call("get_header_by_number", serde_json::json!([format!("0x{:x}", v.block)])).unwrap();
+    let epoch = u64::from_str_radix(h["epoch"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap() & 0xff_ffff;
+    (cells, epoch)
 }
 
 /// What a platform that issued `message` passes as `expect`: the message as stored, its own domain
