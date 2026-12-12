@@ -211,3 +211,76 @@ fn every_verifier_gives_the_same_answer_on_one_proof() {
     let empty = case(elf("lowBits"), "phroi", b"", ProofOptions { since, ..Default::default() });
     assert_eq!(run(&empty, false).reason(), Some("lock exited 1"));
 }
+
+/// The node of a case as it would answer for verifying at a block: the lock's code cell committed
+/// in block 1, block headers on the main chain from `main`, the block asked for at the case's time.
+struct AtNode<'a> {
+    node: &'a Node,
+    main: HashMap<u64, String>,
+}
+
+fn header_json(number: u64, timestamp_ms: u64) -> Value {
+    let h = ckb_types::core::HeaderView::new_advanced_builder()
+        .number(number)
+        .timestamp(timestamp_ms)
+        .epoch(ckb_types::core::EpochNumberWithFraction::new(14137, 0, 1000).pack())
+        .compact_target(0x1d00ffffu32)
+        .build();
+    serde_json::to_value(ckb_jsonrpc_types::HeaderView::from(h)).unwrap()
+}
+
+impl Rpc for AtNode<'_> {
+    fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let n = |v: &Value| u64::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+        Ok(match method {
+            "get_block_hash" if n(&params[0]) != 0 => self.main.get(&n(&params[0])).map(|h| json!(h)).unwrap_or(Value::Null),
+            "get_header_by_number" => header_json(n(&params[0]), NOW_MS as u64 + 1000),
+            "get_transaction" => {
+                let data: String = self.node.code.1.iter().map(|b| format!("{b:02x}")).collect();
+                json!({ "tx_status": { "status": "committed", "block_number": "0x1" }, "transaction": {
+                    "outputs": [{ "capacity": "0x174876e800", "lock": { "code_hash": format!("0x{}", "9b".repeat(32)), "hash_type": "type", "args": "0x" }, "type": null }],
+                    "outputs_data": [format!("0x{data}")] } })
+            }
+            _ => return self.node.call(method, params),
+        })
+    }
+}
+
+#[test]
+fn at_a_block_a_header_dep_must_be_on_the_main_chain_at_or_before_it() {
+    let header = ckb_types::core::HeaderView::new_advanced_builder()
+        .number(1234u64)
+        .epoch(ckb_types::core::EpochNumberWithFraction::new(10, 0, 1000).pack())
+        .compact_target(0x1d00ffffu32)
+        .build();
+    let hash = header.hash();
+    let key = format!("0x{}", hash.as_slice().iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let mut c = case(elf("headerLock"), "h", b"", ProofOptions { header_deps: vec![hash], ..Default::default() });
+    c.node.headers.insert(key.clone(), serde_json::to_value(ckb_jsonrpc_types::HeaderView::from(header)).unwrap());
+    let at = |main: HashMap<u64, String>, block: u64| {
+        let node = AtNode { node: &c.node, main };
+        ckb_ward::verify(&c.proof, &c.expect, &node, &VerifyOptions { probes: false, at_block: Some(block), ..Default::default() }, |_| true).unwrap()
+    };
+    let main = HashMap::from([(1234u64, key.clone())]);
+    assert!(at(main.clone(), 2000).is_accepted());
+    assert_eq!(at(main.clone(), 1000).reason(), Some(format!("header dep {key} was not on the chain at block 1000 (block 1234)").as_str()));
+    assert_eq!(at(HashMap::new(), 2000).reason(), Some(format!("header dep {key} is not on the main chain").as_str()));
+    // Control: verified now, the same proof is accepted.
+    assert!(run(&c, false).is_accepted());
+}
+
+#[test]
+fn at_a_block_the_code_cell_is_read_from_the_transaction_that_made_it() {
+    let c = case(elf("passwordOpen"), "alice", b"open", ProofOptions::default());
+    let node = AtNode { node: &c.node, main: HashMap::new() };
+    let r =
+        ckb_ward::verify(&c.proof, &c.expect, &node, &VerifyOptions { probes: false, at_block: Some(5), ..Default::default() }, |_| true).unwrap();
+    assert!(r.is_accepted(), "{r:?}");
+    // The probes refuse it at a block as they do now: the same rules.
+    let p = ckb_ward::verify(&c.proof, &c.expect, &node, &VerifyOptions { at_block: Some(5), ..Default::default() }, |_| true).unwrap();
+    assert_eq!(p.reason(), Some("no exclusive control: the same witness opens another message"));
+    // Before the block that made the code cell, the lock has no code.
+    let early =
+        ckb_ward::verify(&c.proof, &c.expect, &node, &VerifyOptions { probes: false, at_block: Some(0), ..Default::default() }, |_| true).unwrap();
+    assert_eq!(early.reason(), Some(format!("cell dep 0x{}:0 was not live at block 0 (created in block 1)", "7a".repeat(32)).as_str()));
+}

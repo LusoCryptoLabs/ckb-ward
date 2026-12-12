@@ -107,10 +107,11 @@ export function parseCkbVmJsRun(r: { ok: boolean; cycles?: string; error?: { cod
 export function ckbVmJs(options: CkbVmJsOptions): RunLock {
   const rpc = jsonRpc(options.rpcUrl, options.rpcTimeoutMs ?? RPC_TIMEOUT_MS);
   let consensus: Promise<unknown> | undefined;
-  return async (mock) => {
+  return async (mock, at) => {
     consensus ??= rpc("get_consensus", []).then(ckbVmJsConsensus);
     consensus.catch(() => (consensus = undefined));
-    const [c, tip] = await Promise.all([consensus, rpc("get_tip_header", [])]);
+    // Verifying at a block: that block's header stands where the tip's would.
+    const [c, tip] = await Promise.all([consensus, at ? at.header : rpc("get_tip_header", [])]);
     const l = mock.mock_info.inputs[0]!.output.lock as { code_hash: string; hash_type: string; args: string };
     const script_hash = ccc.Script.from({ codeHash: l.code_hash, hashType: l.hash_type as ccc.HashTypeLike, args: l.args }).hash();
     const r = await options.verifier.verifyScriptGroup(ckbVmJsRequest(mock, c, tip, options.maxCycles ?? DEFAULT_MAX_CYCLES), { group_type: "lock", script_hash });

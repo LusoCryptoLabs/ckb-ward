@@ -82,7 +82,8 @@ export function ckbDebugger(options: CkbDebuggerOptions = {}): RunLock {
   const command = options.command ?? "ckb-debugger";
   const maxCycles = options.maxCycles ?? DEFAULT_MAX_CYCLES;
   const timeoutMs = options.timeoutMs ?? 60_000;
-  return async (mock) => {
+  return async (mock, at) => {
+    if (at) throw new Error("ckb-debugger runs one fixed VM version: it cannot verify at a block, use wardVm or ckbVmJs");
     const dir = await mkdtemp(join(options.tmpDir ?? tmpdir(), "ckb-ward-"));
     try {
       const file = join(dir, "mock.json");
@@ -105,7 +106,7 @@ export interface WardVmOptions {
   wsl?: { distro: string; user?: string };
   /** The chain whose consensus the lock runs under: its spec decides the VM version and syscalls. */
   chain: "mainnet" | "testnet";
-  /** Epoch number of the chain's tip, or a function that reads it (see tipEpoch). */
+  /** Epoch number of the chain's tip, or a function that reads it (see tipEpoch). Verifying at a block uses the block's. */
   epoch: bigint | (() => Promise<bigint>);
   /** Cycle limit for one run. Default 70,000,000. */
   maxCycles?: number;
@@ -160,8 +161,8 @@ export function wardVm(options: WardVmOptions): RunLock {
   const command = options.command ?? "ward-vm";
   const maxCycles = options.maxCycles ?? DEFAULT_MAX_CYCLES;
   const timeoutMs = options.timeoutMs ?? 60_000;
-  return async (mock) => {
-    const epoch = typeof options.epoch === "function" ? await options.epoch() : options.epoch;
+  return async (mock, at) => {
+    const epoch = at ? BigInt(at.header.epoch) & 0xffffffn : typeof options.epoch === "function" ? await options.epoch() : options.epoch;
     const dir = await mkdtemp(join(options.tmpDir ?? tmpdir(), "ckb-ward-"));
     try {
       const file = join(dir, "mock.json");

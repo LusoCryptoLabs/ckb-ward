@@ -16,6 +16,8 @@ export interface StubOptions {
   genesis?: string;
   /** Wait this long before each answer. */
   delayMs?: number;
+  /** Answers of the test's own, checked first: undefined passes the call on. */
+  answer?: (method: string, params: unknown[]) => unknown;
 }
 
 export interface Stub {
@@ -43,7 +45,10 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     if (options.delayMs) await new Promise((r) => setTimeout(r, options.delayMs));
     let answer: unknown;
     const key = msg.method === "get_live_cell" ? `${msg.params[0].tx_hash}:${Number(msg.params[0].index)}` : "";
-    if (msg.method === "get_block_hash" && msg.params[0] === "0x0" && (options.genesis || !options.upstream)) {
+    const own = options.answer?.(msg.method, msg.params);
+    if (own !== undefined) {
+      answer = { result: own };
+    } else if (msg.method === "get_block_hash" && msg.params[0] === "0x0" && (options.genesis || !options.upstream)) {
       answer = { result: options.genesis ?? TESTNET_GENESIS };
     } else if (cells.has(key)) {
       answer = { result: cells.get(key) };

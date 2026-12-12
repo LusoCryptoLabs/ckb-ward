@@ -3,6 +3,7 @@ import { JsonRpcTransformers } from "@ckb-ccc/core/advanced";
 import { parseMessage, type MessageFields } from "./message.ts";
 import type { LockRun, MockCell, MockTransaction, RunLock } from "./lock.ts";
 import { PROOF_INPUT_CAPACITY, proofTemplate, proofTemplateLike, proofVersionOf, type ProofVersion } from "./template.ts";
+import { cellAt } from "./snapshot.ts";
 import { lockProblem, rewritten, wireProblem } from "./wire.ts";
 
 /** What the prover hands in: the lock it claims, the message it was asked to sign, the signed tx. */
@@ -61,6 +62,15 @@ export interface VerifyOptions {
    * VERIFY_DEADLINE_MS. A read that would start after it, or run past it, throws: the node is too slow.
    */
   deadlineMs?: number;
+  /**
+   * Verify as the chain stood at this block (spec section 5, verifying at a block): the time is the
+   * block's timestamp (`expect.now` is not used), the lock runs at the block's epoch, and each cell
+   * dep and header dep is read as it was at the block, so the answer is the same on any node and at
+   * any later time. Keep the runner's cycle limit at DEFAULT_MAX_CYCLES for that. Unset: the chain
+   * as it is now. Throws when the block is past the tip, and with ckbDebugger, which cannot run at a
+   * given epoch.
+   */
+  atBlock?: ccc.NumLike;
 }
 
 export type VerifyResult =
@@ -217,6 +227,8 @@ export function duplicateCellDep(cellDeps: ccc.CellDepLike[]): ccc.OutPoint | un
 
 export interface ResolveOptions {
   rpcTimeoutMs?: number;
+  /** Read each cell as it was at this block (see VerifyOptions.atBlock), not as it is now. */
+  atBlock?: ccc.NumLike;
   /** A Date.now() value after which no read starts (see jsonRpc). */
   deadline?: number;
   /** Default MAX_DEP_GROUP_MEMBERS. */
@@ -236,11 +248,13 @@ export async function resolveCellDeps(rpcUrl: string, cellDeps: ccc.CellDepLike[
   const twice = duplicateCellDep(deps);
   if (twice) throw new CellDepError(`cell dep ${key(twice)} is listed twice`);
   const rpc = jsonRpc(rpcUrl, options.rpcTimeoutMs, options.deadline);
+  const at = options.atBlock === undefined ? undefined : ccc.numFrom(options.atBlock);
+  const read = (op: ccc.OutPoint) => (at === undefined ? liveCell(rpc, op) : cellAt(rpc, op, at));
   const out: MockTransaction["mock_info"]["cell_deps"] = [];
   const groups: { outPoint: ccc.OutPoint; data: Uint8Array; n: number }[] = [];
   let members = 0;
   for (const dep of deps) {
-    const cell = await liveCell(rpc, dep.outPoint);
+    const cell = await read(dep.outPoint);
     out.push({ cell_dep: { out_point: JsonRpcTransformers.outPointFrom(dep.outPoint), dep_type: dep.depType === "depGroup" ? "dep_group" : "code" }, ...cell });
     if (dep.depType !== "depGroup") continue;
     const data = ccc.bytesFrom(cell.data);
@@ -255,7 +269,7 @@ export async function resolveCellDeps(rpcUrl: string, cellDeps: ccc.CellDepLike[
       const member = ccc.OutPoint.decode(g.data.slice(4 + 36 * i, 40 + 36 * i));
       if (seen.has(key(member))) continue;
       seen.add(key(member));
-      out.push({ cell_dep: { out_point: JsonRpcTransformers.outPointFrom(member), dep_type: "code" }, ...(await liveCell(rpc, member)) });
+      out.push({ cell_dep: { out_point: JsonRpcTransformers.outPointFrom(member), dep_type: "code" }, ...(await read(member)) });
     }
   }
   return out;
@@ -265,7 +279,7 @@ export async function resolveCellDeps(rpcUrl: string, cellDeps: ccc.CellDepLike[
  * Every header dep read live from the chain, by block hash, in the order listed, each read once.
  * Never use header contents supplied by the prover. Throws NotLiveError when a header is unknown.
  */
-export async function resolveHeaders(rpcUrl: string, headerDeps: ccc.HexLike[], rpcTimeoutMs?: number, deadline?: number): Promise<unknown[]> {
+export async function resolveHeaders(rpcUrl: string, headerDeps: ccc.HexLike[], rpcTimeoutMs?: number, deadline?: number, atBlock?: ccc.NumLike): Promise<unknown[]> {
   const rpc = jsonRpc(rpcUrl, rpcTimeoutMs, deadline);
   const seen = new Set<string>();
   const out: unknown[] = [];
@@ -275,6 +289,13 @@ export async function resolveHeaders(rpcUrl: string, headerDeps: ccc.HexLike[], 
     seen.add(hash);
     const header = await rpc("get_header", [hash]);
     if (!header) throw new NotLiveError(`header dep ${hash} is not live (unknown)`);
+    if (atBlock !== undefined) {
+      // At a block: the header must be on the main chain, at or before it.
+      const block = ccc.numFrom(atBlock);
+      const n = BigInt(header.number);
+      if (n > block) throw new NotLiveError(`header dep ${hash} was not on the chain at block ${block} (block ${n})`);
+      if ((await rpc("get_block_hash", [ccc.numToHex(n)])) !== hash) throw new NotLiveError(`header dep ${hash} is not on the main chain`);
+    }
     out.push(header);
   }
   return out;
@@ -309,13 +330,18 @@ function missingExpect(e: Expect | undefined): string | undefined {
   return undefined;
 }
 
-function checkExpect(f: MessageFields, e: Expect, chain: ccc.Hex, message: string): string | undefined {
+/** The message checks of section 5, step 5. `time` false when verifying at a block, which checks the age against the block's time (checkTime). */
+function checkExpect(f: MessageFields, e: Expect, chain: ccc.Hex, message: string, time = true): string | undefined {
   if (message !== e.message) return "message is not the one issued";
   if (f.domain !== e.domain) return "message is for another domain";
   if (f.account !== e.account) return "message is for another account";
   if (f.nonce !== e.nonce) return "message has another nonce";
   if (f.chain !== chain) return "message names another chain";
-  const age = ((e.now ?? new Date()).getTime() - Date.parse(f.issuedAt)) / 1000;
+  return time ? checkTime(f, e, e.now ?? new Date()) : undefined;
+}
+
+function checkTime(f: MessageFields, e: Expect, now: Date): string | undefined {
+  const age = (now.getTime() - Date.parse(f.issuedAt)) / 1000;
   if (age > e.maxAgeSeconds) return "message expired";
   if (age < -CLOCK_SKEW_SECONDS) return "message issued in the future";
   return undefined;
@@ -341,14 +367,14 @@ function probeMessage(message: string): string {
 }
 
 /** The two probes of VerifyOptions.probes. Returns the reason to refuse, or undefined. */
-async function noExclusiveControl(lock: ccc.Script, message: string, tx: ccc.Transaction, deps: MockTransaction["mock_info"]["cell_deps"], headers: unknown[], runLock: RunLock, version: ProofVersion) {
+async function noExclusiveControl(lock: ccc.Script, message: string, tx: ccc.Transaction, deps: MockTransaction["mock_info"]["cell_deps"], headers: unknown[], runLock: RunLock, version: ProofVersion, at?: { header: { epoch: string } }) {
   const empty = tx.clone();
   empty.witnesses = ["0x"];
-  const a = await runLock(mockTransaction(empty, proofInput(lock), deps, headers));
+  const a = await runLock(mockTransaction(empty, proofInput(lock), deps, headers), at);
   if (a.code === 0) return { reason: "no exclusive control: the lock opens with an empty witness", run: a };
   const other = proofTemplateLike(lock, probeMessage(message), tx, version);
   other.witnesses = [...tx.witnesses];
-  const b = await runLock(mockTransaction(other, proofInput(lock), deps, headers));
+  const b = await runLock(mockTransaction(other, proofInput(lock), deps, headers), at);
   if (b.code === 0) return { reason: "no exclusive control: the same witness opens another message", run: b };
   return undefined;
 }
@@ -379,7 +405,7 @@ export async function verify(proof: Proof, options: VerifyOptions): Promise<Veri
   if (rewritten(proof.tx, tx)) return fail("not the proof template for this lock and message");
   if (fields.lockHash !== lock.hash()) return fail("message names another lock");
   if (omnilockAdmin(lock)) return fail("omnilock in administrator mode: an administrator can sign for it");
-  const expectError = checkExpect(fields, expect, chain, proof.message);
+  const expectError = checkExpect(fields, expect, chain, proof.message, options.atBlock === undefined);
   if (expectError) return fail(expectError);
   if (tx.witnesses.length !== 1) return fail("exactly one witness expected");
   if (tx.toBytes().length + 4 > MAX_TX_BYTES) return fail("transaction too large");
@@ -402,19 +428,29 @@ export async function verify(proof: Proof, options: VerifyOptions): Promise<Veri
   const deadline = Date.now() + (options.deadlineMs ?? VERIFY_DEADLINE_MS);
   const rpc = jsonRpc(options.rpcUrl, options.rpcTimeoutMs, deadline);
   if (chain !== (await rpc("get_block_hash", ["0x0"]))) return fail("the node is on another chain");
+  // Verifying at a block: the time and the epoch are the block's, and the deps are read as they were at it.
+  let at: { header: { epoch: string; timestamp: string } } | undefined;
+  if (options.atBlock !== undefined) {
+    const block = ccc.numFrom(options.atBlock);
+    const tip = BigInt((await rpc("get_tip_header", [])).number);
+    if (block > tip) throw new Error(`block ${block} is past the tip ${tip}`);
+    at = { header: await rpc("get_header_by_number", [ccc.numToHex(block)]) };
+    const timeError = checkTime(fields, expect, new Date(Number(BigInt(at.header.timestamp))));
+    if (timeError) return fail(timeError);
+  }
 
   let deps: MockTransaction["mock_info"]["cell_deps"];
   let headers: unknown[];
   try {
-    deps = await resolveCellDeps(options.rpcUrl, tx.cellDeps, { rpcTimeoutMs: options.rpcTimeoutMs, deadline });
-    headers = await resolveHeaders(options.rpcUrl, tx.headerDeps, options.rpcTimeoutMs, deadline);
+    deps = await resolveCellDeps(options.rpcUrl, tx.cellDeps, { rpcTimeoutMs: options.rpcTimeoutMs, deadline, atBlock: options.atBlock });
+    headers = await resolveHeaders(options.rpcUrl, tx.headerDeps, options.rpcTimeoutMs, deadline, options.atBlock);
   } catch (e) {
     if (e instanceof CellDepError) return fail(e.message);
     throw e;
   }
-  const run = await options.runLock(mockTransaction(tx, proofInput(lock), deps, headers));
+  const run = await options.runLock(mockTransaction(tx, proofInput(lock), deps, headers), at);
   if (run.code === 0) {
-    const probe = options.probes === false ? undefined : await noExclusiveControl(lock, proof.message, tx, deps, headers, options.runLock, version);
+    const probe = options.probes === false ? undefined : await noExclusiveControl(lock, proof.message, tx, deps, headers, options.runLock, version, at);
     if (probe) return fail(probe.reason, probe.run);
     const cellDeps = deps.map((d) => ccc.OutPoint.from({ txHash: d.cell_dep.out_point.tx_hash, index: d.cell_dep.out_point.index }));
     return { ok: true, fields, cycles: run.cycles, cellDeps };
