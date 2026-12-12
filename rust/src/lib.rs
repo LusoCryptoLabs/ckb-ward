@@ -70,7 +70,8 @@ pub use template::{
     PROOF_INDEX, PROOF_INPUT_CAPACITY, PROOF_TAG, PROOF_TAG_V2,
 };
 pub use verify::{
-    duplicate_cell_dep, omnilock_admin, probe_nonce, verify, verify_json, Accepted, Expect, Proof, Refused, Verdict, VerifyError, VerifyOptions,
-    CLOCK_SKEW, MAX_CELL_DEPS, MAX_DEP_GROUP_MEMBERS, MAX_HEADER_DEPS, MAX_TX_BYTES, MAX_WITNESS_BYTES, OMNILOCK_CODE_HASHES,
+    duplicate_cell_dep, omnilock_admin, probe_nonce, tested_locks, verify, verify_json, Accepted, Expect, LockKind, Proof, Refused, Verdict,
+    VerifyError, VerifyOptions, CLOCK_SKEW, MAX_CELL_DEPS, MAX_DEP_GROUP_MEMBERS, MAX_HEADER_DEPS, MAX_TX_BYTES, MAX_WITNESS_BYTES,
+    OMNILOCK_CODE_HASHES, TESTED_LOCKS,
 };
 pub use weight::{dao_weight_at, DaoCell, DaoWeight, DAO_DEPOSIT_DATA, NERVOS_DAO_CODE_HASH};

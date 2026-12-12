@@ -1,9 +1,10 @@
 // Replays the saved testnet proofs through verify(), each with controls that must be refused.
 // Needs the testnet RPC and a lock runner (see helpers.ts).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
-import { PROOF_INPUT_CAPACITY, mockTransaction, proofInput, proofTemplate, resolveCellDeps, verify, type MockTransaction, type VerifyResult } from "../src/index.ts";
+import { PROOF_INPUT_CAPACITY, TESTED_LOCKS, lockIsOneOf, mockTransaction, proofInput, proofTemplate, resolveCellDeps, verify, type MockTransaction, type VerifyResult } from "../src/index.ts";
 import { NO_AT_BLOCK, NO_NETWORK, expectFor, flipWitnessByte, headerAt, otherMessage, poolAccept, rpcFor, vectors, wardVmFor, type Vector } from "./helpers.ts";
 
 // Each replay verifies at the block the proof was signed at (VerifyOptions.atBlock), so it reads the
@@ -150,4 +151,22 @@ test("a platform pinned to mainnet, given a testnet node, refuses before reading
   tx.witnesses = ["0x"];
   const r = await verify({ lock: v.lock, message, tx }, { ...opts(v, message), runLock: async () => assert.fail("no lock run") });
   assert.deepEqual(r, { ok: false, reason: "the node is on another chain", run: undefined });
+});
+
+test("every vector's lock is a tested lock, every tested lock has a vector, and the Rust list is the same", () => {
+  for (const v of vectors) assert.ok(lockIsOneOf(v.lock, TESTED_LOCKS[v.network ?? "testnet"]), v.file);
+  for (const [network, locks] of Object.entries(TESTED_LOCKS) as ["testnet" | "mainnet", typeof TESTED_LOCKS.testnet][]) {
+    for (const k of locks) assert.ok(vectors.some((v) => (v.network ?? "testnet") === network && lockIsOneOf(v.lock, [k])), `${network} ${k.name}`);
+  }
+  const rust = readFileSync(new URL("../rust/src/verify.rs", import.meta.url), "utf8");
+  const rows = [...rust.matchAll(/\("(testnet|mainnet)", "([^"]+)", "(0x[0-9a-f]{64})", "(type|data1)"\)/g)].map((m) => `${m[1]} ${m[2]} ${m[3]} ${m[4]}`);
+  const ts = Object.entries(TESTED_LOCKS).flatMap(([n, ls]) => ls.map((k) => `${n} ${k.name} ${k.codeHash} ${k.hashType}`));
+  assert.deepEqual(rows, ts);
+});
+
+test("every vector is accepted when the platform accepts only tested locks", { skip: NO_AT_BLOCK }, async () => {
+  for (const v of vectors) {
+    const r = await verify({ lock: v.lock, message: v.message, tx: v.tx }, { ...opts(v, v.message), locks: TESTED_LOCKS[v.network ?? "testnet"] });
+    assert.equal(r.ok, true, `${v.file}: ${show(r)}`);
+  }
 });

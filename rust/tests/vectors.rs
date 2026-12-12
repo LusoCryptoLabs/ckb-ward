@@ -134,3 +134,23 @@ fn every_control_is_refused() {
     assert_eq!(n, 19, "controls in the vectors");
     save_fixture();
 }
+
+#[test]
+fn every_vector_lock_is_a_tested_lock_and_accepted_when_only_tested_locks_are() {
+    for v in vectors() {
+        let kind = ckb_ward::LockKind::of(&v.lock).unwrap();
+        assert!(ckb_ward::tested_locks(&v.network).contains(&kind), "{}: not in TESTED_LOCKS", v.name);
+        let opts = ckb_ward::VerifyOptions { locks: Some(ckb_ward::tested_locks(&v.network)), ..at_block(&v) };
+        let r = verify(&proof(&v), &expect_for(&v.message), &chain_for(&v), &opts, |_| true).unwrap();
+        assert!(r.is_accepted(), "{}: {}", v.name, show(&r));
+    }
+    // Every entry of the list has a signed vector on its network.
+    for (network, name, ..) in ckb_ward::TESTED_LOCKS {
+        assert!(
+            vectors()
+                .iter()
+                .any(|v| v.network == network && ckb_ward::LockKind::of(&v.lock).is_some_and(|k| ckb_ward::tested_locks(network).contains(&k))),
+            "{network} {name}"
+        );
+    }
+}

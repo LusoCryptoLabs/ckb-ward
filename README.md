@@ -108,6 +108,13 @@ const result = await verify(
 await verify(proof, { rpcUrl, runLock, expect, atBlock: 23213432n });
 ```
 
+A platform can also accept only the locks the spec tested with signed proofs (`TESTED_LOCKS`, section 9 rule 11 of the spec), and refuse any other before any chain read. The probes cannot stop a lock that opens by chance; this list does.
+
+```ts
+import { TESTED_LOCKS, verify } from "ckb-ward";
+await verify(proof, { rpcUrl, runLock, expect, locks: TESTED_LOCKS.mainnet });
+```
+
 Verifying is the easy half. A platform that counts weight from bindings also needs the rules of section 9 of the spec: one active binding per lock, bindings frozen while a vote is open, weight read at one snapshot block from Nervos DAO deposits only, and a binding counted only while the cells its proof ran with were live at that block:
 
 ```ts

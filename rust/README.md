@@ -47,6 +47,8 @@ The wallet side is unchanged: with CCC,
 - `VerifyOptions::at_block` verifies as the chain stood at that block: the time, the cells and the
   epoch are read as they were then, so every verifier gets the same answer at any later time
   (section 5 of the spec). A block past the tip is an `Err`.
+- `VerifyOptions::locks` accepts only the listed locks and refuses any other before any chain read;
+  `tested_locks("mainnet")` gives the locks the spec tested with signed proofs (section 9, rule 11).
 - The `claim_nonce` callback runs once, after every check that needs no chain read and before the
   first one. Put the compare-and-set there.
 - Chain reads go through the `Rpc` trait. `RpcClient` (feature `rpc`, on by default) is a blocking

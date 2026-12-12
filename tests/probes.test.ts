@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
-import { message, probeNonce, proofTemplate, verify } from "../src/index.ts";
+import { TESTED_LOCKS, message, probeNonce, proofTemplate, verify } from "../src/index.ts";
 import { alwaysSuccess, lowBits, password } from "./elf.ts";
 import { NO_DEBUGGER, expectFor, runLock } from "./helpers.ts";
 import { TESTNET_GENESIS, startStub, type Stub } from "./stub.ts";
@@ -88,6 +88,28 @@ test("every verifier gives the same answer on one proof", { skip: NO_DEBUGGER },
     const empty = await proofFor(stub, bin, "nobody", "0x");
     const none = await verify(empty.proof, { rpcUrl: stub.url, runLock: runLock!, expect: empty.expect, probes: false });
     assert.equal(!none.ok && none.reason, "lock exited 1");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a platform that accepts only tested locks refuses a lock that opens by chance, before any read", { skip: NO_DEBUGGER }, async () => {
+  const stub = await startStub();
+  try {
+    const bin = lowBits();
+    let accepted;
+    for (let since = 0; since < 4096 && !accepted; since++) {
+      const c = await proofFor(stub, bin, "phroi", "0x01", since);
+      if ((ccc.bytesFrom(c.proof.tx.hash())[0] & 0x1f) !== 0x1f) continue;
+      if ((await verify(c.proof, { rpcUrl: stub.url, runLock: runLock!, expect: c.expect })).ok) accepted = c;
+    }
+    assert.ok(accepted, "a proof the probes pass");
+    stub.resetCounts();
+    const r = await verify(accepted.proof, { rpcUrl: stub.url, runLock: async () => assert.fail("no lock run"), expect: accepted.expect, locks: TESTED_LOCKS.testnet });
+    assert.equal(!r.ok && r.reason, "lock is not one this platform accepts");
+    assert.deepEqual(stub.counts, {}, "no chain read");
+    // Control: without the list the same proof is accepted, the probes pass it.
+    assert.equal((await verify(accepted.proof, { rpcUrl: stub.url, runLock: runLock!, expect: accepted.expect })).ok, true);
   } finally {
     await stub.close();
   }
