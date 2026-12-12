@@ -2,6 +2,7 @@
  "name": "Nostr lock",
  "about": "Nostr lock (CCC KnownScript.NostrLock, no proof of work). Random key made for the test, signed with an unmodified CCC SignerNostrPrivateKey (prepareTransaction, signOnlyTransaction): the witness lock is a signed Nostr event, as JSON, tagged with the sighash. Version 1 of the proof (output under the claimed lock). Testnet, 2026-11-18.",
  "version": 1,
+ "block": 23107600,
  "lock": {
   "codeHash": "0x6ae5ee0cb887b2df5a9a18137315b9bdc55be8d52637b2de0624092d5f0c91d5",
   "hashType": "type",

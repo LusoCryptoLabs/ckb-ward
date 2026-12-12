@@ -4,41 +4,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
 import { PROOF_INPUT_CAPACITY, mockTransaction, proofInput, proofTemplate, resolveCellDeps, verify, type MockTransaction, type VerifyResult } from "../src/index.ts";
-import { NO_NETWORK, NO_VM, expectFor, flipWitnessByte, otherMessage, poolAccept, rpcFor, runLockFor, vectors, type Vector } from "./helpers.ts";
+import { NO_AT_BLOCK, NO_NETWORK, expectFor, flipWitnessByte, headerAt, otherMessage, poolAccept, rpcFor, vectors, wardVmFor, type Vector } from "./helpers.ts";
 
-const opts = (v: Vector, message: string) => ({ rpcUrl: rpcFor(v), runLock: runLockFor(v)!, expect: expectFor(message) });
+// Each replay verifies at the block the proof was signed at (VerifyOptions.atBlock), so it reads the
+// chain as it was then: a lock upgrade or a redeployment since does not stop it.
+const opts = (v: Vector, message: string) => ({ rpcUrl: rpcFor(v), runLock: wardVmFor(v)!, expect: expectFor(message), atBlock: v.block });
 const show = (r: VerifyResult) => (r.ok ? `ACCEPTED, cycles ${r.cycles}` : `REFUSED, ${r.reason}${r.run?.cycles ? `, cycles ${r.run.cycles}` : ""}`);
 
-/** Runs the lock on a transaction directly, skipping the verifier's template check. */
+/** Runs the lock on a transaction directly, at the vector's block, skipping the verifier's template check. */
 async function runRaw(v: Vector, tx: ccc.Transaction, deps?: MockTransaction["mock_info"]["cell_deps"]) {
-  return runLockFor(v)!(mockTransaction(tx, proofInput(v.lock), deps ?? (await resolveCellDeps(rpcFor(v), tx.cellDeps))));
-}
-
-// A saved proof can only be replayed while the cells its deps point at are still live; a lock upgrade
-// or a redeployment spends one, and the vector goes stale. That is the verifier working (depsLiveAt),
-// not a bug here, so the replay tests skip such a vector with a note instead of failing. Checked once
-// per vector, and only online (the replay tests are already skipped offline).
-const STALE_DEP = /cell dep 0x[0-9a-f]{64}:\d+ is not live/;
-const staleChecks = new Map<string, Promise<string | null>>();
-function staleReason(v: Vector): Promise<string | null> {
-  if (!staleChecks.has(v.file)) {
-    staleChecks.set(
-      v.file,
-      resolveCellDeps(rpcFor(v), ccc.Transaction.from(v.tx).cellDeps).then(
-        () => null,
-        (e) => (e instanceof Error && STALE_DEP.test(e.message) ? e.message : null),
-      ),
-    );
-  }
-  return staleChecks.get(v.file)!;
+  const cells = deps ?? (await resolveCellDeps(rpcFor(v), tx.cellDeps, { atBlock: v.block }));
+  return wardVmFor(v)!(mockTransaction(tx, proofInput(v.lock), cells), { header: await headerAt(v) });
 }
 
 for (const v of vectors) {
   const proof = { lock: v.lock, message: v.message, tx: v.tx };
 
-  test(`${v.name}: accepted`, { skip: NO_VM }, async (t) => {
-    const stale = await staleReason(v);
-    if (stale) return t.skip(stale);
+  test(`${v.name}: accepted`, { skip: NO_AT_BLOCK }, async (t) => {
     const r = await verify(proof, opts(v, v.message));
     t.diagnostic(show(r));
     assert.equal(r.ok, true);
@@ -48,9 +30,7 @@ for (const v of vectors) {
     t.diagnostic(`cell deps used: ${used.length}`);
   });
 
-  test(`${v.name}: control, another message`, { skip: NO_VM }, async (t) => {
-    const stale = await staleReason(v);
-    if (stale) return t.skip(stale);
+  test(`${v.name}: control, another message`, { skip: NO_AT_BLOCK }, async (t) => {
     const r = await verify({ ...proof, message: otherMessage(v.message) }, opts(v, otherMessage(v.message)));
     t.diagnostic(`verifier: ${show(r)}`);
     assert.equal(r.ok, false);
@@ -66,9 +46,7 @@ for (const v of vectors) {
     assert.equal(raw.code, v.otherMessageExit);
   });
 
-  test(`${v.name}: the empty witness probe is refused by the lock`, { skip: NO_VM }, async (t) => {
-    const stale = await staleReason(v);
-    if (stale) return t.skip(stale);
+  test(`${v.name}: the empty witness probe is refused by the lock`, { skip: NO_AT_BLOCK }, async (t) => {
     const tx = ccc.Transaction.from(v.tx);
     tx.witnesses = ["0x"];
     const raw = await runRaw(v, tx);
@@ -76,9 +54,7 @@ for (const v of vectors) {
     assert.notEqual(raw.code, 0);
   });
 
-  test(`${v.name}: control, one signature bit flipped`, { skip: NO_VM }, async (t) => {
-    const stale = await staleReason(v);
-    if (stale) return t.skip(stale);
+  test(`${v.name}: control, one signature bit flipped`, { skip: NO_AT_BLOCK }, async (t) => {
     const r = await verify({ ...proof, tx: flipWitnessByte(v.tx, v.signatureByte) }, opts(v, v.message));
     t.diagnostic(show(r));
     assert.equal(r.ok, false);
@@ -86,19 +62,17 @@ for (const v of vectors) {
   });
 
   for (const [name, c] of Object.entries(v.controls ?? {})) {
-    test(`${v.name}: control, ${name}`, { skip: NO_VM }, async (t) => {
-      const stale = await staleReason(v);
-      if (stale) return t.skip(stale);
+    test(`${v.name}: control, ${name}`, { skip: NO_AT_BLOCK }, async (t) => {
       const r = await verify({ ...proof, tx: c.tx }, opts(v, v.message));
       t.diagnostic(show(r));
       assert.equal(r.ok, false);
       if (!c.forgedDep) return assert.equal(!r.ok && r.reason, `lock exited ${c.exit}`);
-      assert.match(!r.ok ? r.reason : "", /^cell dep 0x[0-9a-f]{64}:\d+ is not live/);
+      assert.match(!r.ok ? r.reason : "", /^cell dep 0x[0-9a-f]{64}:\d+ was not live at block/);
       // Precondition: with the prover's copy of that dep, the lock accepts. So the refusal above
       // is the verifier reading deps from the chain, not the signature failing.
       const tx = ccc.Transaction.from(c.tx);
       const forgedHash = c.forgedDep.cell_dep.out_point.tx_hash;
-      const real = await resolveCellDeps(rpcFor(v), tx.cellDeps.filter((d) => d.outPoint.txHash !== forgedHash));
+      const real = await resolveCellDeps(rpcFor(v), tx.cellDeps.filter((d) => d.outPoint.txHash !== forgedHash), { atBlock: v.block });
       const raw = await runRaw(v, tx, [...real, c.forgedDep]);
       t.diagnostic(`same proof, prover's copy of the dep, lock run directly: exit ${raw.code}, cycles ${raw.cycles}`);
       assert.equal(raw.code, 0);
@@ -112,7 +86,7 @@ for (const v of vectors) {
   });
 }
 
-test("anyone-can-pay: the path without a signature is real, and only the template closes it", { skip: NO_VM }, async (t) => {
+test("anyone-can-pay: the path without a signature is real, and only the template closes it", { skip: NO_AT_BLOCK }, async (t) => {
   // Precondition of controls.noSignature: the refusal must come from the template, not from a lock
   // that never opens without a signature. The same empty witness on a transaction the prover built,
   // whose only output is under the same lock, has no data and receives the input's whole capacity,

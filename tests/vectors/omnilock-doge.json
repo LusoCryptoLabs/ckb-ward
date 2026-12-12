@@ -2,6 +2,7 @@
  "name": "Omnilock, Dogecoin mode",
  "about": "Omnilock with a Dogecoin identity (flag 0x05). Random key made for the test, signed with an unmodified CCC SignerDogePrivateKey (prepareTransaction, signOnlyTransaction). Version 1 of the proof (output under the claimed lock). Testnet, 2026-11-18.",
  "version": 1,
+ "block": 23107600,
  "lock": {
   "codeHash": "0xf329effd1c475a2978453c8600e1eaf0bc2087ee093c3ee64cc96ec6847752cb",
   "hashType": "type",

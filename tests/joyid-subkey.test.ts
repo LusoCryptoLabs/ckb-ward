@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
 import { depsLiveAt, jsonRpc, mockTransaction, proofInput, resolveCellDeps, verify } from "../src/index.ts";
-import { NO_NETWORK, NO_VM, RPC_URL, expectFor, runLockFor, vectors } from "./helpers.ts";
+import { NO_AT_BLOCK, NO_NETWORK, RPC_URL, expectFor, headerAt, vectors, wardVmFor } from "./helpers.ts";
 
 const v = vectors.find((x) => x.file === "joyid-subkey.json")!;
 const COTA_NOW = "0x25bcc222f265419ebfb449f4849da33c1b03fa7cb7d8eea82ed0105336e20c4d";
@@ -16,13 +16,15 @@ test("JoyID sub key: the proof lists the account's CoTA cell first", () => {
   assert.equal(ccc.Transaction.from(v.tx).cellDeps[0].outPoint.txHash, COTA_NOW);
 });
 
-test("JoyID sub key: with the sub key list from before the device was added, the lock refuses", { skip: NO_VM }, async (t) => {
+test("JoyID sub key: with the sub key list from before the device was added, the lock refuses", { skip: NO_AT_BLOCK }, async (t) => {
+  // The deps as they were at the block the proof was signed at: the CoTA cell has moved on since.
   const tx = ccc.Transaction.from(v.tx);
   const lock = ccc.Script.from(v.lock);
-  const deps = await resolveCellDeps(RPC_URL, tx.cellDeps);
-  const now = await runLockFor(v)!(mockTransaction(tx, proofInput(lock), deps));
+  const deps = await resolveCellDeps(RPC_URL, tx.cellDeps, { atBlock: v.block });
+  const at = { header: await headerAt(v) };
+  const now = await wardVmFor(v)!(mockTransaction(tx, proofInput(lock), deps), at);
   const before = deps.map((d) => (d.cell_dep.out_point.tx_hash === COTA_NOW ? { ...d, data: ROOT_BEFORE } : d));
-  const old = await runLockFor(v)!(mockTransaction(tx, proofInput(lock), before));
+  const old = await wardVmFor(v)!(mockTransaction(tx, proofInput(lock), before), at);
   t.diagnostic(`list now: exit ${now.code}; list before the device: exit ${old.code}`);
   assert.equal(now.code, 0);
   assert.equal(old.code, 13);

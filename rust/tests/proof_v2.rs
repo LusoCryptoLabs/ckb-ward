@@ -7,8 +7,8 @@ use std::cell::Cell;
 
 use ckb_types::{packed, prelude::*};
 use ckb_ward::{
-    json, proof_previous, proof_template, proof_version_of, read_proof, run::run_lock, tip_epoch, verify, verify::resolve_cell_deps, Proof,
-    ProofOptions, ProofVersion, VerifyOptions, MAX_DEP_GROUP_MEMBERS, PROOF_INDEX, PROOF_INPUT_CAPACITY, PROOF_TAG_V2,
+    json, proof_previous, proof_template, proof_version_of, read_proof, run::run_lock, verify, Proof, ProofOptions, ProofVersion, VerifyOptions,
+    PROOF_INDEX, PROOF_INPUT_CAPACITY, PROOF_TAG_V2,
 };
 use common::*;
 
@@ -21,12 +21,11 @@ fn proof(v: &Vector) -> Proof {
 }
 
 fn run_raw(v: &Vector, tx: &packed::Transaction) -> ckb_ward::LockRun {
-    let rpc = chain(&v.network);
     let deps: Vec<packed::CellDep> = tx.raw().cell_deps().into_iter().collect();
-    let cells = resolve_cell_deps(&rpc, &deps, MAX_DEP_GROUP_MEMBERS).unwrap_or_else(|e| panic!("{}: deps: {e:?}", v.name));
+    let (cells, epoch) = deps_at(v, &deps);
     let genesis = h256(&ckb_ward::parse_message(&v.message).unwrap().chain);
     let consensus = ckb_ward::consensus_for(&genesis).unwrap().unwrap();
-    run_lock(tx, &v.lock, &cells, &[], consensus, tip_epoch(&rpc).unwrap(), ckb_ward::DEFAULT_MAX_CYCLES).unwrap()
+    run_lock(tx, &v.lock, &cells, &[], consensus, epoch, ckb_ward::DEFAULT_MAX_CYCLES).unwrap()
 }
 
 /// A form-1 or form-2 template for the vector's own lock and message, with the vector's deps and witness.
@@ -118,7 +117,7 @@ fn form_one_and_form_two_are_told_apart_and_anything_between_is_refused() {
 #[test]
 fn every_form_two_proof_is_accepted() {
     for v in v2() {
-        let r = verify(&proof(&v), &expect_for(&v.message), &chain(&v.network), &VerifyOptions::default(), |_| true).unwrap();
+        let r = verify(&proof(&v), &expect_for(&v.message), &chain_for(&v), &at_block(&v), |_| true).unwrap();
         println!("{}: {}", v.name, r.reason().unwrap_or("ACCEPTED"));
         assert!(r.is_accepted(), "{}: {:?}", v.name, r.reason());
     }
@@ -130,8 +129,7 @@ fn controls_are_refused_by_the_lock_or_the_template() {
     let mut controls = 0;
     for v in v2() {
         let other = other_message(&v.message);
-        let r = verify(&Proof { message: other.clone(), ..proof(&v) }, &expect_for(&other), &chain(&v.network), &VerifyOptions::default(), |_| true)
-            .unwrap();
+        let r = verify(&Proof { message: other.clone(), ..proof(&v) }, &expect_for(&other), &chain_for(&v), &at_block(&v), |_| true).unwrap();
         assert_eq!(r.reason(), Some("not the proof template for this lock and message"), "{}", v.name);
         assert_eq!(
             run_raw(&v, &with_form(&v, &other, ProofVersion::V2)).code,
@@ -142,8 +140,8 @@ fn controls_are_refused_by_the_lock_or_the_template() {
         let flipped = verify(
             &Proof { tx: flip_witness_byte(&v.tx, v.signature_byte), ..proof(&v) },
             &expect_for(&v.message),
-            &chain(&v.network),
-            &VerifyOptions::default(),
+            &chain_for(&v),
+            &at_block(&v),
             |_| true,
         )
         .unwrap();
@@ -152,7 +150,7 @@ fn controls_are_refused_by_the_lock_or_the_template() {
         for (name, c) in v.raw["controls"].as_object().into_iter().flatten() {
             controls += 1;
             let tx = json::transaction_from_json(&c["tx"]).unwrap();
-            let r = verify(&Proof { tx, ..proof(&v) }, &expect_for(&v.message), &chain(&v.network), &VerifyOptions::default(), |_| true).unwrap();
+            let r = verify(&Proof { tx, ..proof(&v) }, &expect_for(&v.message), &chain_for(&v), &at_block(&v), |_| true).unwrap();
             assert_eq!(r.reason(), Some(format!("lock exited {}", c["exit"].as_i64().unwrap()).as_str()), "{} {name}", v.name);
         }
     }

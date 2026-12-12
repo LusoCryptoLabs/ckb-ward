@@ -2,6 +2,7 @@
  "name": "Omnilock, Ethereum mode (MetaMask)",
  "about": "Omnilock with an Ethereum identity, the lock CCC gives an EVM wallet such as MetaMask. Random key made for the test; CCC's SignerEvm prepares and places the signature, and the wallet's personal_sign is done by ethers' Wallet.signMessage, the same algorithm. Form 2 of the proof (the input names a synthetic previous transaction). Testnet, 2026-11-22.",
  "version": 2,
+ "block": 23150707,
  "lock": {
   "codeHash": "0xf329effd1c475a2978453c8600e1eaf0bc2087ee093c3ee64cc96ec6847752cb",
   "hashType": "type",

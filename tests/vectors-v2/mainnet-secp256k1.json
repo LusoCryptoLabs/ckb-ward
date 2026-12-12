@@ -3,6 +3,7 @@
  "about": "Default CKB lock on MAINNET. Random key made for the test (no funds, never used again), signed with an unmodified CCC SignerCkbPrivateKey (prepareTransaction, signOnlyTransaction) against mainnet's cell deps. Form 2 of the proof (the input names a synthetic previous transaction). Mainnet, 2026-11-22.",
  "network": "mainnet",
  "version": 2,
+ "block": 21083166,
  "lock": {
   "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
   "hashType": "type",

@@ -1,15 +1,17 @@
 // A Cellula smart account whose Config Cell lists keys with a per-transaction cap. Such a key must
 // not be able to prove the account: the verifier resolves the proof input with capacity u64::MAX,
 // so the lock sees the whole account leave. The lock code, auth_libecc and the header of the Config
-// Cell are the real testnet ones from the guarded vector; the Config Cell itself is fabricated in
-// the local stub (what a real one looks like after the owner adds capped keys). Nothing is sent.
+// Cell are the real testnet ones from the guarded vector, read as they were at its block and copied
+// into the local stub, so a later upgrade of the lock does not change this test; the Config Cell
+// itself is fabricated there too (what a real one looks like after the owner adds capped keys).
+// Nothing is sent.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
-import { JsonRpcTransformers } from "@ckb-ccc/core/advanced";
-import { jsonRpc, message, mockTransaction, proofInput, proofTemplate, resolveCellDeps, verify } from "../src/index.ts";
+import { message, mockTransaction, proofInput, proofTemplate, resolveCellDeps, verify } from "../src/index.ts";
 import { NO_VM, RPC_URL, expectFor, runLock, vectors } from "./helpers.ts";
+import type { MockCell } from "../src/index.ts";
 import { TESTNET_GENESIS, startStub } from "./stub.ts";
 
 const V5 = vectors.find((x) => x.file === "smart-account-guarded.json")!;
@@ -63,9 +65,10 @@ async function signProof(tx: ccc.Transaction, account: ccc.Script, k: Key, index
 }
 
 test("smart account: a capped key cannot prove the account, an unlimited key can", { skip: NO_VM }, async (t) => {
-  // The real Config Cell of the guarded vector gives the header layout and the auth code hash.
-  const real = await jsonRpc(RPC_URL)("get_live_cell", [JsonRpcTransformers.outPointFrom(ccc.Transaction.from(V5.tx).cellDeps[3].outPoint), true]);
-  const cb = ccc.bytesFrom(real.cell.data.content);
+  // The guarded vector's deps as they were at its block: the lock code, auth_libecc twice, and the
+  // real Config Cell, which gives the header layout and the auth code hash.
+  const v5deps = await resolveCellDeps(RPC_URL, ccc.Transaction.from(V5.tx).cellDeps, { atBlock: V5.block });
+  const cb = ccc.bytesFrom(v5deps[3].data);
   assert.equal(cb[45], 0xfe, "authenticator 0 of the real Config Cell is a passkey");
   const authCodeHash = cb.slice(45 + 29, 45 + 61);
 
@@ -81,7 +84,12 @@ test("smart account: a capped key cannot prove the account, an unlimited key can
     const typeId = ccc.Script.from({ codeHash: "0x00000000000000000000000000000000000000000000000000545950455f4944", hashType: "type", args: ccc.hashCkb(ccc.bytesFrom("ward capped key test", "utf8")) });
     const account = ccc.Script.from({ codeHash: V5.lock.codeHash, hashType: "type", args: typeId.hash() });
     const configOp = stub.fabricate({ capacity: 1000n * 100000000n, lock: account, type: typeId, data: config }, "config");
-    const cellDeps = [...ccc.Transaction.from(V5.tx).cellDeps.slice(0, 3), ccc.CellDep.from({ outPoint: configOp, depType: "code" })];
+    const copy = (c: MockCell, tag: string) => {
+      const o = c.output as { capacity: string; lock: { code_hash: string; hash_type: string; args: string }; type: { code_hash: string; hash_type: string; args: string } | null };
+      const script = (s: { code_hash: string; hash_type: string; args: string }) => ccc.Script.from({ codeHash: s.code_hash, hashType: s.hash_type as ccc.HashTypeLike, args: s.args });
+      return ccc.CellDep.from({ outPoint: stub.fabricate({ capacity: BigInt(o.capacity), lock: script(o.lock), type: o.type ? script(o.type) : undefined, data: c.data }, tag), depType: "code" });
+    };
+    const cellDeps = [...v5deps.slice(0, 3).map((c, i) => copy(c, `v5 dep ${i}`)), ccc.CellDep.from({ outPoint: configOp, depType: "code" })];
 
     const results: Record<string, { reason: string; tx: ccc.Transaction; text: string }> = {};
     for (const [name, k, index] of [["unlimited", main, 0], ["cap 100 CKB", cap100, 1], ["cap 1000 CKB", cap1000, 2], ["not in the Config Cell", stranger, 0]] as const) {

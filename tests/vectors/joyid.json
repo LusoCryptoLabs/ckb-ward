@@ -2,6 +2,7 @@
  "name": "JoyID, real app",
  "about": "JoyID app on testnet (testnet.joyid.dev), main key, through an unmodified CCC JoyId.CkbSigner (prepareTransaction, signOnlyTransaction), signed in the app on a phone. Version 1 of the proof (output under the claimed lock). 2026-11-18.",
  "version": 1,
+ "block": 23108037,
  "lock": {
   "codeHash": "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
   "hashType": "type",

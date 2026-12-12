@@ -2,6 +2,7 @@
  "name": "JoyID, sub key",
  "about": "JoyID sub key: a second passkey added on 2026-11-06 to the testnet account of V2 (made in a phone browser), signed in the JoyID app (testnet.joyid.dev, in a desktop browser that holds that passkey) through an unmodified CCC JoyId.CkbSigner, whose prepareTransaction adds the account's CoTA cell as a dep and the sub key's SMT unlock entry as the witness's output_type. Version 1 of the proof (output under the claimed lock). Testnet, 2026-11-19.",
  "version": 1,
+ "block": 23109734,
  "lock": {
   "codeHash": "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
   "hashType": "type",
