@@ -20,6 +20,7 @@ export {
   jsonRpc,
   mockTransaction,
   omnilockAdmin,
+  probeNonce,
   proofInput,
   resolveCellDeps,
   resolveHeaders,

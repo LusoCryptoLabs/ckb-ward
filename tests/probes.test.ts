@@ -4,18 +4,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ccc } from "@ckb-ccc/core";
-import { message, proofTemplate, verify } from "../src/index.ts";
-import { alwaysSuccess, password } from "./elf.ts";
+import { message, probeNonce, proofTemplate, verify } from "../src/index.ts";
+import { alwaysSuccess, lowBits, password } from "./elf.ts";
 import { NO_DEBUGGER, expectFor, runLock } from "./helpers.ts";
 import { TESTNET_GENESIS, startStub, type Stub } from "./stub.ts";
 
 const owner = ccc.Script.from({ codeHash: `0x${"9b".repeat(32)}`, hashType: "type", args: "0x" });
 
-async function proofFor(stub: Stub, bin: Uint8Array, account: string, witness: ccc.HexLike) {
+async function proofFor(stub: Stub, bin: Uint8Array, account: string, witness: ccc.HexLike, since = 0) {
   const dep = ccc.CellDep.from({ outPoint: stub.fabricate({ capacity: BigInt(bin.length + 100) * 100000000n, lock: owner, data: bin }, account), depType: "code" });
   const lock = ccc.Script.from({ codeHash: ccc.hashCkb(bin), hashType: "data1", args: "0x" });
   const text = message({ domain: "dao.example", account, lock, chain: TESTNET_GENESIS, issuedAt: new Date(), nonce: `n-${account}` });
-  const tx = proofTemplate(lock, text);
+  const tx = proofTemplate(lock, text, { since });
   tx.cellDeps = [dep];
   tx.witnesses = [ccc.hexFrom(witness)];
   return { proof: { lock, message: text, tx }, expect: expectFor(text, { now: new Date() }) };
@@ -51,6 +51,43 @@ test("a password lock is refused: the same witness opens another message", { ski
     assert.equal(!on.ok && on.reason, "no exclusive control: the same witness opens another message");
     assert.equal(off.ok, true);
     assert.equal(!none.ok && none.reason, "lock exited 2");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("the probe nonce comes from the message", () => {
+  // The same value as rust/tests/locks.rs, and as blake2b-256 (ckb-default-hash) computed apart.
+  assert.equal(probeNonce("Sign in to dao.example\nNonce: n-1"), "probe-c60534a1100b8c41909000f5f615be6d");
+});
+
+test("every verifier gives the same answer on one proof", { skip: NO_DEBUGGER }, async (t) => {
+  // ckb-ward#77: with a random probe nonce, the probe of this lock opened about 1 in 32 runs, so the
+  // same proof was accepted by some verifiers and refused by others.
+  const stub = await startStub();
+  try {
+    const bin = lowBits();
+    let refused, accepted;
+    for (let since = 0; since < 4096 && !(refused && accepted); since++) {
+      const c = await proofFor(stub, bin, "phroi", "0x01", since);
+      // The lock opens on its own transaction hash: skip the proofs it refuses without running it.
+      if ((ccc.bytesFrom(c.proof.tx.hash())[0] & 0x1f) !== 0x1f) continue;
+      const opts = { rpcUrl: stub.url, runLock: runLock!, expect: c.expect };
+      assert.equal((await verify(c.proof, { ...opts, probes: false })).ok, true);
+      if ((await verify(c.proof, opts)).ok) accepted ??= c;
+      else refused ??= c;
+    }
+    assert.ok(refused && accepted, "found a proof of each kind");
+    const answers = new Set<string>();
+    for (let i = 0; i < 16; i++) {
+      for (const c of [refused, accepted]) answers.add(show(await verify(c.proof, { rpcUrl: stub.url, runLock: runLock!, expect: c.expect })).replace(/cycles \d+/, "cycles"));
+    }
+    t.diagnostic([...answers].join("; "));
+    assert.deepEqual([...answers].sort(), ["ACCEPTED, cycles", "REFUSED, no exclusive control: the same witness opens another message"]);
+    // Control: the lock is not open to anyone. An empty witness is refused by the lock itself.
+    const empty = await proofFor(stub, bin, "nobody", "0x");
+    const none = await verify(empty.proof, { rpcUrl: stub.url, runLock: runLock!, expect: empty.expect, probes: false });
+    assert.equal(!none.ok && none.reason, "lock exited 1");
   } finally {
     await stub.close();
   }

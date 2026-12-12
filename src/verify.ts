@@ -323,10 +323,21 @@ function checkExpect(f: MessageFields, e: Expect, chain: ccc.Hex, message: strin
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The same message with the nonce replaced by a fresh random one: a message nobody was asked to sign. */
+/** Tag hashed before the message to make the probe nonce. */
+const PROBE_TAG = "CKB lock proof probe v1\n";
+
+/**
+ * The nonce of probe (b): `probe-` and the first 16 bytes of blake2b-256 (CKB personalization) of
+ * the tag and the message, in hex. Derived from the message, so every verifier runs the same probe
+ * on the same proof and gives the same answer (ckb-ward#77).
+ */
+export function probeNonce(message: string): string {
+  return `probe-${ccc.hashCkb(ccc.bytesFrom(PROBE_TAG + message, "utf8")).slice(2, 34)}`;
+}
+
+/** The same message with the nonce replaced by the probe nonce: a message nobody was asked to sign. */
 function probeMessage(message: string): string {
-  const nonce = `probe-${ccc.hexFrom(globalThis.crypto.getRandomValues(new Uint8Array(16))).slice(2)}`;
-  return message.replace(/\nNonce: [^\n]*$/, `\nNonce: ${nonce}`);
+  return message.replace(/\nNonce: [^\n]*$/, () => `\nNonce: ${probeNonce(message)}`);
 }
 
 /** The two probes of VerifyOptions.probes. Returns the reason to refuse, or undefined. */

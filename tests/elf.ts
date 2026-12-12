@@ -212,3 +212,50 @@ export function headerLock(): Uint8Array {
     ]),
   );
 }
+
+const SYS_LOAD_TX_HASH = 2061;
+const lbu = (rd: number, rs1: number, imm: number) => iType(0x03, 4, rd, rs1, imm);
+const andi = (rd: number, rs1: number, imm: number) => iType(0x13, 7, rd, rs1, imm);
+
+/**
+ * Exits 0 when witness 0 is not empty and the low 5 bits of the first transaction hash byte are all 1,
+ * else 1 or 2. The same witness opens about 1 in 32 messages, so whether probe (b) refuses depends on
+ * the probe message alone: the case of ckb-ward#77.
+ */
+export function lowBits(): Uint8Array {
+  return elf(
+    assemble([
+      addi(SP, SP, -80),
+      ...li(T0, 64),
+      sd(T0, SP, 0),
+      addi(A0, SP, 8),
+      addi(A1, SP, 0),
+      ...li(A2, 0),
+      ...li(A3, 0),
+      ...li(A4, SOURCE_INPUT),
+      ...li(A7, SYS_LOAD_WITNESS),
+      ECALL,
+      { op: "bne", rs1: A0, rs2: ZERO, to: "fail1" },
+      ld(T0, SP, 0),
+      { op: "bne", rs1: T0, rs2: ZERO, to: "has" },
+      ...exit(1),
+      { label: "has" },
+      ...li(T0, 32),
+      sd(T0, SP, 0),
+      addi(A0, SP, 8),
+      addi(A1, SP, 0),
+      ...li(A2, 0),
+      ...li(A7, SYS_LOAD_TX_HASH),
+      ECALL,
+      lbu(T0, SP, 8),
+      andi(T0, T0, 0x1f),
+      ...li(T1, 0x1f),
+      { op: "bne", rs1: T0, rs2: T1, to: "fail2" },
+      ...exit(0),
+      { label: "fail1" },
+      ...exit(1),
+      { label: "fail2" },
+      ...exit(2),
+    ]),
+  );
+}

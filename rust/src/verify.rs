@@ -316,12 +316,23 @@ fn missing_expect(e: &Expect) -> Option<String> {
     None
 }
 
-/// The same message with the nonce replaced by a fresh random one: a message nobody was asked to sign.
+/// Tag hashed before the message to make the probe nonce.
+const PROBE_TAG: &[u8] = b"CKB lock proof probe v1\n";
+
+/// The nonce of probe (b): `probe-` and the first 16 bytes of blake2b-256 (CKB personalization) of
+/// the tag and the message, in hex. Derived from the message, so every verifier runs the same probe
+/// on the same proof and gives the same answer (ckb-ward#77).
+pub fn probe_nonce(message: &str) -> String {
+    let mut data = PROBE_TAG.to_vec();
+    data.extend_from_slice(message.as_bytes());
+    let h = ckb_hash::blake2b_256(&data);
+    format!("probe-{}", &hex(&h[..16])[2..])
+}
+
+/// The same message with the nonce replaced by the probe nonce: a message nobody was asked to sign.
 fn probe_message(message: &str) -> String {
-    let mut r = [0u8; 16];
-    getrandom::getrandom(&mut r).expect("system randomness");
     let at = message.rfind("\nNonce: ").expect("a parsed message ends with its nonce line");
-    format!("{}\nNonce: probe-{}", &message[..at], &hex(&r)[2..])
+    format!("{}\nNonce: {}", &message[..at], probe_nonce(message))
 }
 
 fn with_witnesses(tx: &packed::Transaction, witnesses: packed::BytesVec) -> packed::Transaction {
