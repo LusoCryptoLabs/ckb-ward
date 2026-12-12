@@ -284,3 +284,15 @@ fn at_a_block_the_code_cell_is_read_from_the_transaction_that_made_it() {
         ckb_ward::verify(&c.proof, &c.expect, &node, &VerifyOptions { probes: false, at_block: Some(0), ..Default::default() }, |_| true).unwrap();
     assert_eq!(early.reason(), Some(format!("cell dep 0x{}:0 was not live at block 0 (created in block 1)", "7a".repeat(32)).as_str()));
 }
+
+#[test]
+fn a_platform_that_accepts_only_tested_locks_refuses_a_lock_that_opens_by_chance_before_any_read() {
+    let c = low_bits_case(false);
+    let opts = VerifyOptions { locks: Some(ckb_ward::tested_locks("testnet")), ..Default::default() };
+    c.node.calls.borrow_mut().clear();
+    let r = ckb_ward::verify(&c.proof, &c.expect, &c.node, &opts, |_| true).unwrap();
+    assert_eq!(r.reason(), Some("lock is not one this platform accepts"));
+    assert!(c.node.calls.borrow().is_empty(), "no chain read: {:?}", c.node.calls.borrow());
+    // Control: without the list the same proof is accepted, the probes pass it.
+    assert!(run(&c, true).is_accepted());
+}

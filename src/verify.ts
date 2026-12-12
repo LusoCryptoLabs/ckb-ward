@@ -71,6 +71,11 @@ export interface VerifyOptions {
    * given epoch.
    */
   atBlock?: ccc.NumLike;
+  /**
+   * Accept only a lock of one of these kinds, and refuse any other before any chain read (for
+   * example TESTED_LOCKS.mainnet). Unset: any lock that passes the other checks.
+   */
+  locks?: readonly LockKind[];
 }
 
 export type VerifyResult =
@@ -131,6 +136,44 @@ export const OMNILOCK_CODE_HASHES: readonly ccc.Hex[] = [
   "0x768f306681da232ceb0b94f436c5f813377179762a831c5ad8797bd4fd2d118d", // mainnet code (cell 0xc76edf46...:0, read 2026-11-05); testnet code 2024-01 to 2024-04
   "0x1bf147d1c95a5ad51016bd426c33f364257e685af54df26fc69ec40e3ae267d1", // testnet code, 2022 deployment
 ];
+
+/** A lock by its code hash and hash type, whatever its args: what a platform accepts or refuses. */
+export interface LockKind {
+  codeHash: ccc.HexLike;
+  hashType: ccc.HashTypeLike;
+}
+
+/**
+ * The locks of the signed test vectors (spec section 13), by network. Each was accepted with both
+ * probes on, and refused with one signature bit flipped. A platform that accepts only these
+ * (`locks: TESTED_LOCKS.mainnet`) refuses every other lock, a lock that opens by chance among them
+ * (section 6, rule 4).
+ */
+export const TESTED_LOCKS: Record<"testnet" | "mainnet", readonly (LockKind & { name: string })[]> = {
+  testnet: [
+    { name: "secp256k1", codeHash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8", hashType: "type" },
+    { name: "secp256k1 multisig", codeHash: "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29", hashType: "data1" },
+    { name: "anyone-can-pay", codeHash: "0x3419a1c09eb2567f6552ee7a8ecffd64155cffe0f1796e6e61ec088d740c1356", hashType: "type" },
+    { name: "JoyID", codeHash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac", hashType: "type" },
+    { name: "Omnilock", codeHash: "0xf329effd1c475a2978453c8600e1eaf0bc2087ee093c3ee64cc96ec6847752cb", hashType: "type" },
+    { name: "Nostr lock", codeHash: "0x6ae5ee0cb887b2df5a9a18137315b9bdc55be8d52637b2de0624092d5f0c91d5", hashType: "type" },
+    { name: "PW-lock", codeHash: "0x58c5f491aba6d61678b7cf7edf4910b1f5e00ec0cde2f42e0abb4fd9aff25a63", hashType: "type" },
+    { name: "quantum-resistant lock", codeHash: "0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf", hashType: "data1" },
+    { name: "Cellula smart account", codeHash: "0x8f73d5d875b70c248c281052c9f67e2d7a2dbbee47a1ae71e68f44fed47b436e", hashType: "type" },
+  ],
+  mainnet: [
+    { name: "secp256k1", codeHash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8", hashType: "type" },
+    { name: "JoyID", codeHash: "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323", hashType: "type" },
+    { name: "PW-lock", codeHash: "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc", hashType: "type" },
+    { name: "quantum-resistant lock", codeHash: "0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf", hashType: "type" },
+  ],
+};
+
+/** True when `lock` is of one of `kinds`. */
+export function lockIsOneOf(lock: ccc.ScriptLike, kinds: readonly LockKind[]): boolean {
+  const s = ccc.Script.from(lock);
+  return kinds.some((k) => ccc.hexFrom(k.codeHash) === s.codeHash && ccc.hashTypeFrom(k.hashType) === s.hashType);
+}
 
 /** True for an Omnilock with the administrator flag set (OMNILOCK_CODE_HASHES). */
 export function omnilockAdmin(lock: ccc.ScriptLike): boolean {
@@ -405,6 +448,7 @@ export async function verify(proof: Proof, options: VerifyOptions): Promise<Veri
   if (rewritten(proof.tx, tx)) return fail("not the proof template for this lock and message");
   if (fields.lockHash !== lock.hash()) return fail("message names another lock");
   if (omnilockAdmin(lock)) return fail("omnilock in administrator mode: an administrator can sign for it");
+  if (options.locks && !lockIsOneOf(lock, options.locks)) return fail("lock is not one this platform accepts");
   const expectError = checkExpect(fields, expect, chain, proof.message, options.atBlock === undefined);
   if (expectError) return fail(expectError);
   if (tx.witnesses.length !== 1) return fail("exactly one witness expected");

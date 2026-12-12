@@ -6,7 +6,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ckb_chain_spec::consensus::Consensus;
 use ckb_jsonrpc_types as rpc;
-use ckb_types::{bytes::Bytes, core::HeaderView, packed, prelude::*, H256};
+use ckb_types::{
+    bytes::Bytes,
+    core::{HeaderView, ScriptHashType},
+    packed,
+    prelude::*,
+    H256,
+};
 use serde_json::{json, Value};
 
 use crate::chain::{tip_epoch, tip_number, Deadline, Rpc, RpcError, VERIFY_DEADLINE};
@@ -41,6 +47,56 @@ pub const OMNILOCK_CODE_HASHES: [&str; 6] = [
     "0x768f306681da232ceb0b94f436c5f813377179762a831c5ad8797bd4fd2d118d", // mainnet code; testnet code 2024-01 to 2024-04
     "0x1bf147d1c95a5ad51016bd426c33f364257e685af54df26fc69ec40e3ae267d1", // testnet code, 2022 deployment
 ];
+
+/// A lock by its code hash and hash type, whatever its args: what a platform accepts or refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockKind {
+    pub code_hash: H256,
+    pub hash_type: ScriptHashType,
+}
+
+impl LockKind {
+    /// The kind of `lock`; None for a hash type byte no node accepts.
+    pub fn of(lock: &packed::Script) -> Option<Self> {
+        Some(Self { code_hash: lock.code_hash().unpack(), hash_type: ScriptHashType::try_from(lock.hash_type()).ok()? })
+    }
+}
+
+/// The locks of the signed test vectors (SPEC section 13): network, name, code hash, hash type. Each
+/// was accepted with both probes on, and refused with one signature bit flipped. A platform that
+/// accepts only these ([`tested_locks`] into [`VerifyOptions::locks`]) refuses every other lock,
+/// a lock that opens by chance among them (section 6, rule 4).
+pub const TESTED_LOCKS: [(&str, &str, &str, &str); 13] = [
+    ("testnet", "secp256k1", "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8", "type"),
+    ("testnet", "secp256k1 multisig", "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29", "data1"),
+    ("testnet", "anyone-can-pay", "0x3419a1c09eb2567f6552ee7a8ecffd64155cffe0f1796e6e61ec088d740c1356", "type"),
+    ("testnet", "JoyID", "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac", "type"),
+    ("testnet", "Omnilock", "0xf329effd1c475a2978453c8600e1eaf0bc2087ee093c3ee64cc96ec6847752cb", "type"),
+    ("testnet", "Nostr lock", "0x6ae5ee0cb887b2df5a9a18137315b9bdc55be8d52637b2de0624092d5f0c91d5", "type"),
+    ("testnet", "PW-lock", "0x58c5f491aba6d61678b7cf7edf4910b1f5e00ec0cde2f42e0abb4fd9aff25a63", "type"),
+    ("testnet", "quantum-resistant lock", "0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf", "data1"),
+    ("testnet", "Cellula smart account", "0x8f73d5d875b70c248c281052c9f67e2d7a2dbbee47a1ae71e68f44fed47b436e", "type"),
+    ("mainnet", "secp256k1", "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8", "type"),
+    ("mainnet", "JoyID", "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323", "type"),
+    ("mainnet", "PW-lock", "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc", "type"),
+    ("mainnet", "quantum-resistant lock", "0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf", "type"),
+];
+
+/// The [`TESTED_LOCKS`] of one network ("mainnet" or "testnet"), as [`LockKind`]s.
+pub fn tested_locks(network: &str) -> Vec<LockKind> {
+    TESTED_LOCKS
+        .iter()
+        .filter(|(n, ..)| *n == network)
+        .map(|(_, _, code_hash, hash_type)| LockKind {
+            code_hash: H256::from_slice(&crate::util::unhex(code_hash).expect("hex")).expect("32 bytes"),
+            hash_type: match *hash_type {
+                "type" => ScriptHashType::Type,
+                "data1" => ScriptHashType::Data1,
+                other => unreachable!("{other}"),
+            },
+        })
+        .collect()
+}
 
 /// True for an Omnilock with the administrator flag set.
 pub fn omnilock_admin(lock: &packed::Script) -> bool {
@@ -99,6 +155,9 @@ pub struct VerifyOptions {
     /// and at any later time. Keep `max_cycles` at [`DEFAULT_MAX_CYCLES`] for that. None: the chain
     /// as it is now. A block past the tip is an error.
     pub at_block: Option<u64>,
+    /// Accept only a lock of one of these kinds, and refuse any other before any chain read (for
+    /// example [`tested_locks`]). None: any lock that passes the other checks.
+    pub locks: Option<Vec<LockKind>>,
 }
 
 impl Default for VerifyOptions {
@@ -110,6 +169,7 @@ impl Default for VerifyOptions {
             deadline: VERIFY_DEADLINE,
             consensus: None,
             at_block: None,
+            locks: None,
         }
     }
 }
@@ -424,6 +484,11 @@ pub fn verify(
     }
     if omnilock_admin(lock) {
         return refuse("omnilock in administrator mode: an administrator can sign for it");
+    }
+    if let Some(locks) = &opts.locks {
+        if !LockKind::of(lock).is_some_and(|k| locks.contains(&k)) {
+            return refuse("lock is not one this platform accepts");
+        }
     }
     if let Some(r) = check_expect(&fields, expect, &proof.message, opts.at_block.is_none()) {
         return refuse(r);
