@@ -19,6 +19,13 @@ impl std::fmt::Display for RpcError {
 impl std::error::Error for RpcError {}
 
 /// One JSON RPC call to a CKB node: `method` with `params`, returning the `result` field.
+///
+/// An implementation must answer each call as a standard CKB node with its indexer enabled answers
+/// it now: relay the call unchanged, or give the same result. The verifier pins reads to a block
+/// itself (`VerifyOptions::at_block`), from these answers; an implementation that answers "as of a
+/// block" on its own breaks that. The methods each entry point calls are listed in
+/// [`VERIFY_RPC_METHODS`], [`VERIFY_AT_BLOCK_RPC_METHODS`], [`DEPS_LIVE_AT_RPC_METHODS`] and
+/// [`DAO_WEIGHT_AT_RPC_METHODS`]; tests fail if the code calls any other.
 pub trait Rpc {
     fn call(&self, method: &str, params: Value) -> Result<Value, RpcError>;
 }
@@ -28,6 +35,31 @@ impl<T: Rpc + ?Sized> Rpc for &T {
         (**self).call(method, params)
     }
 }
+
+/// The methods `verify` calls in its default mode. `get_block_hash` is only asked for block 0 (the
+/// chain's genesis), so its answer is the same on every node of the chain.
+pub const VERIFY_RPC_METHODS: [&str; 4] = ["get_block_hash", "get_tip_header", "get_live_cell", "get_header"];
+
+/// The methods `verify` calls with `VerifyOptions::at_block` set. `get_block_hash` is asked for block
+/// 0 and for the block of each header dep, at or before the given block; `get_transactions` searches
+/// the indexer by script within the blocks from a cell dep's creation to the given block. Every
+/// answer is about blocks at or before the given block, so it does not change later.
+pub const VERIFY_AT_BLOCK_RPC_METHODS: [&str; 8] = [
+    "get_block_hash",
+    "get_tip_header",
+    "get_header_by_number",
+    "get_transaction",
+    "get_live_cell",
+    "get_header",
+    "get_indexer_tip",
+    "get_transactions",
+];
+
+/// The methods `deps_live_at` calls.
+pub const DEPS_LIVE_AT_RPC_METHODS: [&str; 5] = ["get_tip_header", "get_indexer_tip", "get_transaction", "get_live_cell", "get_transactions"];
+
+/// The methods `dao_weight_at` calls.
+pub const DAO_WEIGHT_AT_RPC_METHODS: [&str; 4] = ["get_tip_header", "get_indexer_tip", "get_transactions", "get_transaction"];
 
 /// Default timeout of one chain read.
 pub const RPC_TIMEOUT: Duration = Duration::from_secs(10);

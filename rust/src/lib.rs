@@ -61,7 +61,10 @@ pub use ckb_types::H256;
 
 #[cfg(feature = "rpc")]
 pub use chain::RpcClient;
-pub use chain::{indexer_reaches, tip_epoch, tip_number, Deadline, Rpc, RpcError, MAX_RPC_RESPONSE_BYTES, RPC_TIMEOUT, VERIFY_DEADLINE};
+pub use chain::{
+    indexer_reaches, tip_epoch, tip_number, Deadline, Rpc, RpcError, DAO_WEIGHT_AT_RPC_METHODS, DEPS_LIVE_AT_RPC_METHODS, MAX_RPC_RESPONSE_BYTES,
+    RPC_TIMEOUT, VERIFY_AT_BLOCK_RPC_METHODS, VERIFY_DEADLINE, VERIFY_RPC_METHODS,
+};
 pub use message::{iso_time, message, parse_message, parse_time, MessageError, MessageFields, MAX_MESSAGE_BYTES};
 pub use run::{consensus_for, LockRun, DEFAULT_MAX_CYCLES, MAINNET_GENESIS, TESTNET_GENESIS};
 pub use snapshot::{deps_live_at, DepAtSnapshot, DepsAtSnapshot};
