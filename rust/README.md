@@ -55,6 +55,18 @@ The wallet side is unchanged: with CCC,
 - Chain reads go through the `Rpc` trait. `RpcClient` (feature `rpc`, on by default) is a blocking
   HTTP client; from async code, call `verify` inside `spawn_blocking`, or implement `Rpc` on your
   own client.
+- An `Rpc` must answer each call as a standard CKB node with its indexer enabled answers it now:
+  relay it unchanged, or give the same result. With `at_block` the verifier pins reads to the block
+  itself; an `Rpc` that answers "as of a block" on its own breaks that. The methods each entry point
+  calls are in `VERIFY_RPC_METHODS`, `VERIFY_AT_BLOCK_RPC_METHODS`, `DEPS_LIVE_AT_RPC_METHODS` and
+  `DAO_WEIGHT_AT_RPC_METHODS`, and a test fails when the code calls one that is not listed:
+
+  | Entry point | Methods |
+  |---|---|
+  | `verify` | `get_block_hash` (block 0 only), `get_tip_header`, `get_live_cell`, `get_header` |
+  | `verify` with `at_block` | the above, plus `get_header_by_number`, `get_transaction`, `get_indexer_tip`, `get_transactions` |
+  | `deps_live_at` | `get_tip_header`, `get_indexer_tip`, `get_transaction`, `get_live_cell`, `get_transactions` |
+  | `dao_weight_at` | `get_tip_header`, `get_indexer_tip`, `get_transactions`, `get_transaction` |
 - `ckb_ward::H256` (the type of `Expect::chain`) and `ckb_ward::ckb_types` are re-exported, so a
   caller needs no `ckb-types` of its own.
 - A proof may be in form 1 or form 2 (SPEC section 4). `verify` accepts both; `ProofOptions { version: ProofVersion::V2, .. }` builds a form 2 template and `proof_previous` the synthetic previous transaction a signer may ask for.
