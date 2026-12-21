@@ -11,15 +11,21 @@ import { TESTNET_GENESIS, startStub, type Stub } from "./stub.ts";
 
 const owner = ccc.Script.from({ codeHash: `0x${"9b".repeat(32)}`, hashType: "type", args: "0x" });
 
-async function proofFor(stub: Stub, bin: Uint8Array, account: string, witness: ccc.HexLike, since = 0) {
+async function proofFor(stub: Stub, bin: Uint8Array, account: string, witness: ccc.HexLike, since = 0, issuedAt = new Date()) {
   const dep = ccc.CellDep.from({ outPoint: stub.fabricate({ capacity: BigInt(bin.length + 100) * 100000000n, lock: owner, data: bin }, account), depType: "code" });
   const lock = ccc.Script.from({ codeHash: ccc.hashCkb(bin), hashType: "data1", args: "0x" });
-  const text = message({ domain: "dao.example", account, lock, chain: TESTNET_GENESIS, issuedAt: new Date(), nonce: `n-${account}` });
+  const text = message({ domain: "dao.example", account, lock, chain: TESTNET_GENESIS, issuedAt, nonce: `n-${account}` });
   const tx = proofTemplate(lock, text, { since });
   tx.cellDeps = [dep];
   tx.witnesses = [ccc.hexFrom(witness)];
-  return { proof: { lock, message: text, tx }, expect: expectFor(text, { now: new Date() }) };
+  return { proof: { lock, message: text, tx }, expect: expectFor(text, { now: new Date(issuedAt.getTime() + 1000) }) };
 }
+
+// The lock of ckb-ward#77 opens on its own transaction hash, which holds the time in the message. A
+// fixed time makes the search for a refused and an accepted proof the same on every run: with the
+// time of the run, a run could find no refused proof among the 4,096 tried (about 1 in 60 by
+// estimate: 128 candidates, each refused with probability 1/32).
+const FIXED_TIME = new Date("2026-12-21T00:00:00.000Z");
 
 const show = (r: Awaited<ReturnType<typeof verify>>) => (r.ok ? `ACCEPTED, cycles ${r.cycles}` : `REFUSED, ${r.reason}`);
 
@@ -69,7 +75,7 @@ test("every verifier gives the same answer on one proof", { skip: NO_DEBUGGER },
     const bin = lowBits();
     let refused, accepted;
     for (let since = 0; since < 4096 && !(refused && accepted); since++) {
-      const c = await proofFor(stub, bin, "phroi", "0x01", since);
+      const c = await proofFor(stub, bin, "phroi", "0x01", since, FIXED_TIME);
       // The lock opens on its own transaction hash: skip the proofs it refuses without running it.
       if ((ccc.bytesFrom(c.proof.tx.hash())[0] & 0x1f) !== 0x1f) continue;
       const opts = { rpcUrl: stub.url, runLock: runLock!, expect: c.expect };
@@ -99,7 +105,7 @@ test("a platform that accepts only tested locks refuses a lock that opens by cha
     const bin = lowBits();
     let accepted;
     for (let since = 0; since < 4096 && !accepted; since++) {
-      const c = await proofFor(stub, bin, "phroi", "0x01", since);
+      const c = await proofFor(stub, bin, "phroi", "0x01", since, FIXED_TIME);
       if ((ccc.bytesFrom(c.proof.tx.hash())[0] & 0x1f) !== 0x1f) continue;
       if ((await verify(c.proof, { rpcUrl: stub.url, runLock: runLock!, expect: c.expect })).ok) accepted = c;
     }
