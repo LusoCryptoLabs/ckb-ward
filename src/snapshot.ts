@@ -123,7 +123,7 @@ async function history(
 /**
  * One cell dep as it was at block `at`, for verifying at a block: committed at or before it, not
  * spent at or before it, with its output and data from the transaction that made it. Throws
- * NotLiveError when it was not live at the block.
+ * NotLiveError when it was not live at the block. Call indexerReaches(rpc, at) once first.
  */
 export async function cellAt(rpc: ReturnType<typeof jsonRpc>, outPoint: ccc.OutPoint, at: bigint, maxPages = 20): Promise<MockCell> {
   const index = Number(outPoint.index);
@@ -136,8 +136,8 @@ export async function cellAt(rpc: ReturnType<typeof jsonRpc>, outPoint: ccc.OutP
   if (createdAt > at) throw notLive(`created in block ${createdAt}`);
   const now = await rpc("get_live_cell", [JsonRpcTransformers.outPointFrom(outPoint), false]);
   // Read the history even when the cell is live now: a cell whose script has too many entries is
-  // refused today, not accepted today and refused once the cell is spent.
-  await indexerReaches(rpc, at);
+  // refused today, not accepted today and refused once the cell is spent. The caller has checked
+  // that the indexer reaches `at`.
   const h = await history(rpc, outPoint, output, createdAt, at, maxPages, now?.status !== "live");
   if (h === "too long") throw notLive(tooLong(maxPages));
   if (h !== undefined) throw notLive(`spent in block ${h}`);

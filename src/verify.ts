@@ -123,6 +123,29 @@ export const MAX_RPC_RESPONSE_BYTES = 16 * 1024 * 1024;
 export const CLOCK_SKEW_SECONDS = 60;
 
 /**
+ * The JSON RPC methods each entry point calls (the same as the Rust crate's lists). The node must
+ * answer them as a standard CKB node with its indexer enabled answers them now. In the default mode
+ * `get_block_hash` is only asked for block 0; at a block, only for block 0 and header dep blocks at
+ * or before it. The lock runner may read the node on its own (the epoch), apart from these.
+ */
+export const VERIFY_RPC_METHODS = ["get_block_hash", "get_tip_header", "get_live_cell", "get_header"] as const;
+/** The methods `verify` calls with `atBlock` set. */
+export const VERIFY_AT_BLOCK_RPC_METHODS = [
+  "get_block_hash",
+  "get_tip_header",
+  "get_header_by_number",
+  "get_transaction",
+  "get_live_cell",
+  "get_header",
+  "get_indexer_tip",
+  "get_transactions",
+] as const;
+/** The methods `depsLiveAt` calls. */
+export const DEPS_LIVE_AT_RPC_METHODS = ["get_tip_header", "get_indexer_tip", "get_transaction", "get_live_cell", "get_transactions"] as const;
+/** The methods `daoWeightAt` calls. */
+export const DAO_WEIGHT_AT_RPC_METHODS = ["get_tip_header", "get_indexer_tip", "get_transactions", "get_transaction"] as const;
+
+/**
  * Omnilock, by type hash of its deployments and by data hash of their code. An Omnilock whose
  * flags byte (args byte 21) has bit 0 set is in administrator mode: it also opens for any identity
  * in an admin list cell the administrator controls, so one admin key proves every lock that names
@@ -291,6 +314,8 @@ export async function resolveCellDeps(rpcUrl: string, cellDeps: ccc.CellDepLike[
   if (twice) throw new CellDepError(`cell dep ${key(twice)} is listed twice`);
   const rpc = jsonRpc(rpcUrl, options.rpcTimeoutMs, options.deadline);
   const at = options.atBlock === undefined ? undefined : ccc.numFrom(options.atBlock);
+  // At a block, each cell's history is read from the indexer: check once that it reaches the block.
+  if (at !== undefined) await indexerReaches(rpc, at);
   const read = (op: ccc.OutPoint) => (at === undefined ? liveCell(rpc, op) : cellAt(rpc, op, at));
   const out: MockTransaction["mock_info"]["cell_deps"] = [];
   const groups: { outPoint: ccc.OutPoint; data: Uint8Array; n: number }[] = [];

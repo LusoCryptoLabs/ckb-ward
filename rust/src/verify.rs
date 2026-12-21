@@ -297,6 +297,8 @@ pub const SPENT_MAX_PAGES: usize = 20;
 /// [`resolve_cell_deps`] as the chain stood at `block`: each cell committed at or before it and not
 /// spent at or before it, with its data from the transaction that made it.
 pub fn resolve_cell_deps_at(rpc: &impl Rpc, cell_deps: &[packed::CellDep], max_members: usize, block: u64) -> Result<Vec<DepCell>, DepError> {
+    // Each cell's history is read from the indexer: check once that it reaches the block.
+    crate::chain::indexer_reaches(rpc, block)?;
     resolve_with(cell_deps, max_members, |op| crate::snapshot::cell_at(rpc, op, block, SPENT_MAX_PAGES))
 }
 

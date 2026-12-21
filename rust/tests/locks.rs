@@ -7,7 +7,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*, H256};
-use ckb_ward::{iso_time, message, proof_template, Expect, Proof, ProofOptions, Rpc, RpcError, Verdict, VerifyOptions, TESTNET_GENESIS};
+use ckb_ward::{
+    iso_time, message, proof_template, Expect, Proof, ProofOptions, Rpc, RpcError, Verdict, VerifyOptions, TESTNET_GENESIS,
+    VERIFY_AT_BLOCK_RPC_METHODS, VERIFY_RPC_METHODS,
+};
 use common::*;
 use serde_json::{json, Value};
 
@@ -17,6 +20,23 @@ fn elf(name: &str) -> Vec<u8> {
 }
 
 const NOW_MS: i64 = 1_795_000_000_000;
+
+/// An Rpc that answers only the listed methods (issue #88) and keeps the ones it was asked.
+struct Listed<'a, R: Rpc> {
+    rpc: &'a R,
+    allowed: &'a [&'a str],
+    seen: RefCell<Vec<String>>,
+}
+
+impl<R: Rpc> Rpc for Listed<'_, R> {
+    fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.seen.borrow_mut().push(method.into());
+        if !self.allowed.contains(&method) {
+            return Err(RpcError(format!("unlisted method {method}")));
+        }
+        self.rpc.call(method, params)
+    }
+}
 
 /// A node with one code cell and the headers it is given.
 struct Node {
@@ -137,6 +157,11 @@ fn a_header_the_lock_needs_is_read_from_the_node() {
     assert_eq!(run(&c, false).reason(), Some(format!("header dep {key} is not live (unknown)").as_str()));
     c.node.headers.insert(key, serde_json::to_value(ckb_jsonrpc_types::HeaderView::from(header)).unwrap());
     assert!(run(&c, false).is_accepted());
+    // The header path calls only the default mode's listed methods, get_header among them.
+    let listed = Listed { rpc: &c.node, allowed: &VERIFY_RPC_METHODS, seen: RefCell::new(Vec::new()) };
+    let r = ckb_ward::verify(&c.proof, &c.expect, &listed, &VerifyOptions { probes: false, ..Default::default() }, |_| true).unwrap();
+    assert!(r.is_accepted(), "{r:?}");
+    assert!(listed.seen.borrow().iter().any(|m| m == "get_header"));
     // Control: with no header dep the lock cannot load one.
     let none = case(elf("headerLock"), "h0", b"", ProofOptions::default());
     assert_eq!(run(&none, false).reason(), Some("lock exited 7"));
@@ -262,7 +287,13 @@ fn at_a_block_a_header_dep_must_be_on_the_main_chain_at_or_before_it() {
     c.node.headers.insert(key.clone(), serde_json::to_value(ckb_jsonrpc_types::HeaderView::from(header)).unwrap());
     let at = |main: HashMap<u64, String>, block: u64| {
         let node = AtNode { node: &c.node, main };
-        ckb_ward::verify(&c.proof, &c.expect, &node, &VerifyOptions { probes: false, at_block: Some(block), ..Default::default() }, |_| true).unwrap()
+        // At a block, the header path calls only the listed methods, get_header and get_block_hash among them.
+        let listed = Listed { rpc: &node, allowed: &VERIFY_AT_BLOCK_RPC_METHODS, seen: RefCell::new(Vec::new()) };
+        let r =
+            ckb_ward::verify(&c.proof, &c.expect, &listed, &VerifyOptions { probes: false, at_block: Some(block), ..Default::default() }, |_| true)
+                .unwrap();
+        assert!(listed.seen.borrow().iter().any(|m| m == "get_header"));
+        r
     };
     let main = HashMap::from([(1234u64, key.clone())]);
     assert!(at(main.clone(), 2000).is_accepted());

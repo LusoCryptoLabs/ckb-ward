@@ -41,7 +41,7 @@ pub fn deps_live_at(rpc: &impl Rpc, cell_deps: &[packed::OutPoint], snapshot: u6
     if snapshot > tip {
         return Err(RpcError(format!("snapshot block {snapshot} is past the tip {tip}")));
     }
-    crate::chain::indexer_reaches(rpc, snapshot)?;
+    indexer_reaches(rpc, snapshot)?;
     let mut deps = Vec::new();
     for op in cell_deps {
         let index = index_of(op) as usize;
@@ -160,8 +160,8 @@ pub(crate) fn cell_at(rpc: &impl Rpc, op: &packed::OutPoint, at: u64, max_pages:
     }
     let now = rpc.call("get_live_cell", json!([{ "tx_hash": tx_hash, "index": hex_num(index as u64) }, false]))?;
     // Read the history even when the cell is live now: a cell whose script has too many entries
-    // is refused today, not accepted today and refused once the cell is spent.
-    indexer_reaches(rpc, at)?;
+    // is refused today, not accepted today and refused once the cell is spent. The caller has
+    // checked that the indexer reaches `at`.
     match history(rpc, &tx_hash, index as u64, output, created_at, at, max_pages, now["status"].as_str() != Some("live"))? {
         History::Spent(spent_at) => return Err(not_live(format!("spent in block {spent_at}"))),
         History::TooLong => return Err(not_live(too_long(max_pages))),
