@@ -63,9 +63,9 @@ impl LockKind {
 }
 
 /// The locks of the signed test vectors (SPEC section 13): network, name, code hash, hash type. Each
-/// was accepted with both probes on, and refused with one signature bit flipped. A platform that
-/// accepts only these ([`tested_locks`] into [`VerifyOptions::locks`]) refuses every other lock,
-/// a lock that opens by chance among them (section 6, rule 4).
+/// was accepted with both probes on, and refused with one signature bit flipped. The spec does not
+/// recommend passing it as [`VerifyOptions::locks`] (section 9, rule 11): it leaves out every other
+/// lock and changes between releases.
 pub const TESTED_LOCKS: [(&str, &str, &str, &str); 13] = [
     ("testnet", "secp256k1", "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8", "type"),
     ("testnet", "secp256k1 multisig", "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29", "data1"),
@@ -155,8 +155,8 @@ pub struct VerifyOptions {
     /// and at any later time. Keep `max_cycles` at [`DEFAULT_MAX_CYCLES`] for that. None: the chain
     /// as it is now. A block past the tip is an error.
     pub at_block: Option<u64>,
-    /// Accept only a lock of one of these kinds, and refuse any other before any chain read (for
-    /// example [`tested_locks`]). None: any lock that passes the other checks.
+    /// Accept only a lock of one of these kinds, and refuse any other before any chain read. None:
+    /// any lock that passes the other checks.
     pub locks: Option<Vec<LockKind>>,
 }
 
