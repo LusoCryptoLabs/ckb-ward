@@ -90,6 +90,9 @@ async function pastNode(bin: Uint8Array, main: boolean, now: Date) {
       if (method === "get_live_cell" && (p[0] as unknown as { tx_hash: string }).tx_hash === codeTx) return { status: "live", cell: { output, data: { content: ccc.hexFrom(bin), hash: ccc.hashCkb(bin) } } };
       if (method === "get_header" && p[0] === HEADER.hash) return HEADER;
       if (method === "get_block_hash" && p[0] === HEADER.number) return main ? HEADER.hash : `0x${"ee".repeat(32)}`;
+      // The code cell's history up to the block: read even while it is live, and empty here.
+      if (method === "get_indexer_tip") return { block_number: "0x2000000", block_hash: HEADER.hash };
+      if (method === "get_transactions") return { objects: [], last_cursor: "0x" };
       return undefined;
     },
   });

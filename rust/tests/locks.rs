@@ -235,6 +235,9 @@ impl Rpc for AtNode<'_> {
         Ok(match method {
             "get_block_hash" if n(&params[0]) != 0 => self.main.get(&n(&params[0])).map(|h| json!(h)).unwrap_or(Value::Null),
             "get_header_by_number" => header_json(n(&params[0]), NOW_MS as u64 + 1000),
+            // The code cell's history up to the block: read even while it is live, and empty here.
+            "get_indexer_tip" => json!({ "block_number": "0x15f0000" }),
+            "get_transactions" => json!({ "objects": [], "last_cursor": "0x" }),
             "get_transaction" => {
                 let data: String = self.node.code.1.iter().map(|b| format!("{b:02x}")).collect();
                 json!({ "tx_status": { "status": "committed", "block_number": "0x1" }, "transaction": {
