@@ -8,6 +8,7 @@ import { TokenGate } from "./examples/TokenGate";
 import { Airdrop } from "./examples/Airdrop";
 import { Reserves } from "./examples/Reserves";
 import { Voting } from "./examples/Voting";
+import { Integrate } from "./examples/Integrate";
 
 /** A hexagon "cell" framing a glyph, the motif of the whole page. */
 function Cell({ children }: { children: ReactNode }) {
@@ -72,6 +73,13 @@ const IconReserves = () => (
   </Cell>
 );
 
+const IconCode = () => (
+  <Cell>
+    <path d="M12 2l8.5 5v10L12 22 3.5 17V7z" />
+    <path d="M10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5" />
+  </Cell>
+);
+
 type Ex = { id: string; group: string; title: string; blurb: string; Icon: ComponentType; Comp?: ComponentType; href?: string };
 
 const EXAMPLES: Ex[] = [
@@ -82,12 +90,14 @@ const EXAMPLES: Ex[] = [
   { id: "gate", group: "build", title: "Members only", blurb: "Open a community, content, or a mint to wallets that hold enough.", Icon: IconGate, Comp: TokenGate },
   { id: "airdrop", group: "build", title: "Airdrop claim", blurb: "Prove a Nervos DAO deposit and claim your share of a token pool, from any wallet.", Icon: IconAirdrop, Comp: Airdrop },
   { id: "reserves", group: "build", title: "Proof of reserves", blurb: "Prove several addresses and add up the CKB you can prove.", Icon: IconReserves, Comp: Reserves },
+  { id: "integrate", group: "use", title: "Integrate Ward", blurb: "Add lock proof to a site, a wallet or a backend: install, four steps, limits.", Icon: IconCode, Comp: Integrate },
   { id: "vote", group: "build", title: "DAO voting", blurb: "Count any wallet's Nervos DAO deposit in a community vote.", Icon: IconVote, Comp: Voting },
 ];
 
 const GROUPS = [
   { key: "how", label: "How it works", blurb: "The building block, and what your wallet does with it." },
   { key: "build", label: "What you can build", blurb: "Real things sites can do once a wallet is proven." },
+  { key: "use", label: "Use it in your project", blurb: "For developers: what to install, what to call, and what to expect." },
 ];
 
 /** The Ward mark: the favicon's lettered cell. */
