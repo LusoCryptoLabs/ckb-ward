@@ -72,8 +72,8 @@ export interface VerifyOptions {
    */
   atBlock?: ccc.NumLike;
   /**
-   * Accept only a lock of one of these kinds, and refuse any other before any chain read (for
-   * example TESTED_LOCKS.mainnet). Unset: any lock that passes the other checks.
+   * Accept only a lock of one of these kinds, and refuse any other before any chain read. Unset:
+   * any lock that passes the other checks.
    */
   locks?: readonly LockKind[];
 }
@@ -145,9 +145,8 @@ export interface LockKind {
 
 /**
  * The locks of the signed test vectors (spec section 13), by network. Each was accepted with both
- * probes on, and refused with one signature bit flipped. A platform that accepts only these
- * (`locks: TESTED_LOCKS.mainnet`) refuses every other lock, a lock that opens by chance among them
- * (section 6, rule 4).
+ * probes on, and refused with one signature bit flipped. The spec does not recommend passing it as
+ * `locks` (section 9, rule 11): it leaves out every other lock and changes between releases.
  */
 export const TESTED_LOCKS: Record<"testnet" | "mainnet", readonly (LockKind & { name: string })[]> = {
   testnet: [
